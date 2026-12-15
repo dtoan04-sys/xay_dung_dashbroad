@@ -1,0 +1,195 @@
+@model ExamAnalyticsDashboard.Models.ImportPageViewModel
+@{
+    ViewData["Title"] = "Nhập file Excel (.xlsx) & Sao lưu SQLite";
+}
+
+<div class="mb-4">
+    <h2 class="mb-1">Nhập dữ liệu từ một file Excel (.xlsx)</h2>
+    <p class="text-muted mb-0">
+        Trong Google Sheets chọn <strong>Tệp → Tải xuống → Microsoft Excel (.xlsx)</strong> rồi chọn file tại đây. Hệ thống tự kiểm tra, giả danh hóa học sinh bằng HMAC cục bộ và lưu vào SQLite trong một giao dịch duy nhất.
+    </p>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(Model.BackupMessage))
+{
+    <div class="alert alert-success border-0 shadow-sm">@Model.BackupMessage</div>
+}
+
+@if (Model.Result is not null)
+{
+    <div class="alert @(Model.Result.Success ? "alert-success" : "alert-danger") border-0 shadow-sm">
+        <h5 class="alert-heading mb-1">@(Model.Result.Success ? "✅ " : "❌ ")@Model.Result.Message</h5>
+        @if (Model.Result.Success)
+        {
+            <div class="small mt-2">
+                Lớp: <strong>@Model.Result.ClassesUpserted</strong> ·
+                Học sinh (giả danh): <strong>@Model.Result.StudentsUpserted</strong> ·
+                Bài kiểm tra: <strong>@Model.Result.ExamsUpserted</strong> ·
+                Lượt nộp: <strong>@Model.Result.SubmissionsUpserted</strong>
+                (Bị khóa/Hủy: <strong>@Model.Result.LockedOrInvalidCount</strong>, Chưa xác định: <strong>@Model.Result.UnknownStatusCount</strong>) ·
+                Chi tiết câu trả lời: <strong>@Model.Result.AnswersUpserted</strong>
+            </div>
+            <div class="mt-3 d-flex gap-2">
+                <a asp-action="Index" class="btn btn-sm btn-success">Xem Phổ điểm</a>
+                <a asp-action="ItemAnalysis" class="btn btn-sm btn-outline-success">Xem Phân tích câu hỏi</a>
+                <a asp-action="DropAlerts" class="btn btn-sm btn-outline-danger">Xem Cảnh báo tụt điểm</a>
+            </div>
+        }
+
+        @if (Model.Result.Errors.Any())
+        {
+            <hr />
+            <div class="fw-semibold mb-1">Chi tiết lỗi cần sửa trong file Excel:</div>
+            <ul class="mb-0 small">
+                @foreach (var err in Model.Result.Errors.Take(25))
+                {
+                    <li>@err</li>
+                }
+            </ul>
+        }
+
+        @if (Model.Result.Warnings.Any())
+        {
+            <hr />
+            <div class="fw-semibold mb-1">Cảnh báo định dạng:</div>
+            <ul class="mb-0 small">
+                @foreach (var warn in Model.Result.Warnings.Take(15))
+                {
+                    <li>@warn</li>
+                }
+            </ul>
+        }
+
+        @if (Model.Result.SourceLimitations.Any())
+        {
+            <hr />
+            <div class="fw-semibold mb-1">Giới hạn dữ liệu nguồn được ghi nhận:</div>
+            <ul class="mb-0 small">
+                @foreach (var lim in Model.Result.SourceLimitations)
+                {
+                    <li>@lim</li>
+                }
+            </ul>
+        }
+    </div>
+}
+
+<div class="row g-4 mb-4">
+    <div class="col-lg-7">
+        <div class="card shadow-sm border-0 h-100">
+            <div class="card-header bg-white fw-semibold">1. Chọn file Excel (.xlsx) từ Google Sheets</div>
+            <div class="card-body">
+                <form method="post" asp-action="Import" enctype="multipart/form-data">
+                    @Html.AntiForgeryToken()
+                    <div class="mb-3">
+                        <label for="excelFile" class="form-label fw-semibold">Workbook (.xlsx)</label>
+                        <input id="excelFile" name="excelFile" type="file" accept=".xlsx" class="form-control" required />
+                        <div class="form-text">
+                            Các tab đọc tự động theo tên: <code>DanhSachLop</code>, <code>DanhSachBai</code>, <code>KetQua</code> (bắt buộc), <code>BaiLam</code> và <code>DanhSachGiaoBai</code> (khuyến nghị).
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary">Nhập &amp; Phân tích ngay</button>
+                </form>
+
+                <hr class="my-4" />
+                <div class="d-flex flex-wrap gap-2 align-items-center">
+                    <form method="post" asp-action="ImportSampleWorkbook" class="d-inline">
+                        @Html.AntiForgeryToken()
+                        <button type="submit" class="btn btn-outline-success">
+                            ⚡ Nạp ngay workbook mẫu Tin học 10 (Demo đầy đủ 3 chức năng)
+                        </button>
+                    </form>
+                    <a asp-action="DownloadSampleWorkbook" class="btn btn-outline-secondary">
+                        ⬇ Tải file mẫu (.xlsx)
+                    </a>
+                </div>
+                <div class="small text-muted mt-2">
+                    Bộ mẫu Tin học 10 đã có sẵn: mã HS có số 0 đầu (<code>00101</code>), điểm 0 hợp lệ, bài bị khóa, HS chưa nộp, câu Pearson âm (<code>TIN10-Q04</code>), câu điểm từng phần và chuỗi tụt điểm <code>8 → 8 → 8 → 7 → 6,5</code>.
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-5">
+        <div class="card shadow-sm border-0 h-100">
+            <div class="card-header bg-white fw-semibold">2. Lưu trữ cục bộ &amp; Sao lưu SQLite</div>
+            <div class="card-body">
+                <p class="small text-muted mb-2">
+                    Thư mục dữ liệu theo tài khoản Windows (ngoài thư mục chương trình &amp; thư mục đồng bộ):
+                    <br /><code>@Model.DataDirectory</code>
+                </p>
+                <form method="post" asp-action="CreateBackup" class="mb-3">
+                    @Html.AntiForgeryToken()
+                    <button type="submit" class="btn btn-outline-primary btn-sm">💾 Tạo bản sao lưu SQLite (BackupDatabase)</button>
+                </form>
+
+                @if (Model.Backups.Any())
+                {
+                    <div class="small fw-semibold mb-1">Các bản sao lưu gần đây:</div>
+                    <ul class="list-group list-group-flush small">
+                        @foreach (var bk in Model.Backups.Take(5))
+                        {
+                            <li class="list-group-item px-0 d-flex justify-content-between align-items-center">
+                                <div>
+                                    <code>@bk.FileName</code>
+                                    <div class="text-muted" style="font-size: 0.75rem;">
+                                        @bk.CreatedAt.ToString("dd/MM/yyyy HH:mm:ss") · @((bk.SizeBytes / 1024.0).ToString("0.0")) KB
+                                    </div>
+                                </div>
+                                <form method="post" asp-action="RestoreBackup" onsubmit="return confirm('Khôi phục dữ liệu từ bản sao lưu này?');">
+                                    @Html.AntiForgeryToken()
+                                    <input type="hidden" name="backupFileName" value="@bk.FileName" />
+                                    <button type="submit" class="btn btn-outline-warning btn-sm">Khôi phục</button>
+                                </form>
+                            </li>
+                        }
+                    </ul>
+                }
+                else
+                {
+                    <div class="small text-muted">Chưa có bản sao lưu nào.</div>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@if (Model.RecentBatches.Any())
+{
+    <div class="card shadow-sm border-0">
+        <div class="card-header bg-white fw-semibold">Nhật ký các lần nhập gần nhất</div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-sm table-striped mb-0 small">
+                    <thead>
+                        <tr>
+                            <th class="ps-3">Thời điểm</th>
+                            <th>Tên file</th>
+                            <th class="text-end">Lớp</th>
+                            <th class="text-end">HS</th>
+                            <th class="text-end">Đề</th>
+                            <th class="text-end">Lượt nộp</th>
+                            <th class="text-end">Câu trả lời</th>
+                            <th class="pe-3">Ghi chú giới hạn nguồn</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var b in Model.RecentBatches)
+                        {
+                            <tr>
+                                <td class="ps-3">@b.ImportedAt.ToString("dd/MM/yyyy HH:mm")</td>
+                                <td><code>@b.FileName</code></td>
+                                <td class="text-end">@b.ClassesCount</td>
+                                <td class="text-end">@b.StudentsCount</td>
+                                <td class="text-end">@b.ExamsCount</td>
+                                <td class="text-end">@b.SubmissionsCount</td>
+                                <td class="text-end">@b.AnswersCount</td>
+                                <td class="pe-3 text-muted">@(string.IsNullOrWhiteSpace(b.SourceLimitations) ? "Đầy đủ" : b.SourceLimitations)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+}

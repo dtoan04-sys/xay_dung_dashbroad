@@ -1,0 +1,43 @@
+# .NET build & IDE artifacts
+bin/
+obj/
+.vs/
+.vscode/
+*.user
+*.suo
+*.cache
+publish/
+out/
+output/
+
+# Local databases, keys & backups (NEVER commit)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.key
+backups/
+
+# Local environment & secret overrides
+.env
+.env.*
+appsettings.Development.json
+appsettings.Local.json
+
+# School/mentor proprietary materials & raw spreadsheets
+Ngan hang cau hoi - Ban day du/
+*.docx
+*.xlsx
+*.xls
+data/csv/
+data/apps-script-demo/
+
+# Internal working notes containing private Google Sheets / Apps Script links
+Ghi_chu_cong_viec_*.md
+Tom_tat_tien_do_dashboard.md
+
+# OS generated files
+.DS_Store
+Thumbs.db
+desktop.ini

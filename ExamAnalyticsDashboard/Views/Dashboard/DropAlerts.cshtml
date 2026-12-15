@@ -1,0 +1,210 @@
+@model ExamAnalyticsDashboard.Models.DropAlertViewModel
+@using System.Text.Json
+@{
+    ViewData["Title"] = "Cảnh báo tụt điểm theo nhóm bài tương đương";
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <div>
+        <h2 class="mb-1">Cảnh báo tụt điểm</h2>
+        <p class="text-muted mb-0">
+            Quy đổi thang 10 trong cùng <strong>môn</strong> &amp; <strong>nhóm bài tương đương</strong>. Cảnh báo bật khi điểm thấp hơn trung bình 3 bài hợp lệ liền trước <strong>≥ 1,0 điểm</strong> trong <strong>2 lần liên tiếp</strong> (tối thiểu 5 bài hợp lệ; loại trừ bài bị khóa, chưa nộp, chưa xác định).
+        </p>
+    </div>
+</div>
+
+<form method="get" asp-action="DropAlerts" class="card card-body mb-4 shadow-sm border-0">
+    <div class="row g-3 align-items-end">
+        <div class="col-md-4">
+            <label for="subject" class="form-label fw-semibold">Môn học</label>
+            <select id="subject" name="subject" class="form-select"
+                    onchange="this.form.elements['equivalentGroup'].value=''; this.form.submit()">
+                @foreach (var s in Model.Subjects)
+                {
+                    <option value="@s" selected="@(s == Model.SelectedSubject)">@s</option>
+                }
+            </select>
+        </div>
+        <div class="col-md-4">
+            <label for="equivalentGroup" class="form-label fw-semibold">Nhóm bài tương đương</label>
+            <select id="equivalentGroup" name="equivalentGroup" class="form-select" onchange="this.form.submit()">
+                @foreach (var g in Model.EquivalentGroups)
+                {
+                    <option value="@g" selected="@(g == Model.SelectedEquivalentGroup)">@g</option>
+                }
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label for="classCode" class="form-label fw-semibold">Lớp</label>
+            <select id="classCode" name="classCode" class="form-select" onchange="this.form.submit()">
+                <option value="" selected="@(Model.SelectedClassCode is null)">Tất cả</option>
+                @foreach (var cls in Model.Classes)
+                {
+                    <option value="@cls.ClassCode" selected="@(cls.ClassCode == Model.SelectedClassCode)">@cls.ClassName</option>
+                }
+            </select>
+        </div>
+        <div class="col-md-2">
+            <button type="submit" class="btn btn-primary w-100">Kiểm tra</button>
+        </div>
+    </div>
+</form>
+
+@if (Model.DataLimitations.Any())
+{
+    <div class="alert alert-info border-0 shadow-sm">
+        <div class="fw-semibold mb-1">ℹ️ Giới hạn dữ liệu nguồn:</div>
+        <ul class="mb-0 small">
+            @foreach (var note in Model.DataLimitations)
+            {
+                <li>@note</li>
+            }
+        </ul>
+    </div>
+}
+
+@if (!string.IsNullOrWhiteSpace(Model.FilterMessage))
+{
+    <div class="alert alert-warning">@Model.FilterMessage</div>
+}
+else if (Model.MonitoredStudents.Any())
+{
+    <div class="row g-3 mb-4">
+        <div class="col-md-4">
+            <div class="card border-0 border-start border-4 border-danger shadow-sm">
+                <div class="card-body py-2 px-3">
+                    <div class="text-muted small">Học sinh đang bật cảnh báo</div>
+                    <div class="fs-3 fw-bold text-danger">@Model.Alerts.Count</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card border-0 border-start border-4 border-primary shadow-sm">
+                <div class="card-body py-2 px-3">
+                    <div class="text-muted small">Tổng học sinh theo dõi</div>
+                    <div class="fs-3 fw-bold text-primary">@Model.MonitoredStudents.Count</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card border-0 border-start border-4 border-success shadow-sm">
+                <div class="card-body py-2 px-3">
+                    <div class="text-muted small">Đủ lịch sử (≥ 5 bài hợp lệ)</div>
+                    <div class="fs-3 fw-bold text-success">@Model.MonitoredStudents.Count(x => x.ValidExamCount >= 5)</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    @foreach (var st in Model.MonitoredStudents)
+    {
+        var cardBorder = st.IsAlertActive ? "border-danger" : "border-0";
+        var headerBg = st.IsAlertActive ? "bg-danger-subtle text-danger-emphasis" : "bg-white";
+        <div class="card shadow-sm mb-3 @cardBorder">
+            <div class="card-header @headerBg d-flex justify-content-between align-items-center">
+                <div>
+                    <code class="fw-bold fs-6">@st.StudentPseudoId</code>
+                    <span class="badge bg-secondary ms-2">Lớp @st.ClassCode</span>
+                    <span class="small text-muted ms-2">
+                        @st.ValidExamCount bài hợp lệ
+                        @if (st.ExcludedAttemptCount > 0)
+                        {
+                            <span> · Đã loại trừ @st.ExcludedAttemptCount lượt bị khóa/chưa xác định</span>
+                        }
+                    </span>
+                </div>
+                <div>
+                    @if (st.IsAlertActive)
+                    {
+                        <span class="badge bg-danger fs-6">🚨 CẢNH BÁO TỤT ĐIỂM</span>
+                    }
+                    else if (st.ValidExamCount < 5)
+                    {
+                        <span class="badge bg-warning text-dark">Chưa đủ 5 bài</span>
+                    }
+                    else
+                    {
+                        <span class="badge bg-success">Ổn định</span>
+                    }
+                </div>
+            </div>
+            <div class="card-body">
+                <p class="mb-2 small"><strong>Giải thích:</strong> @st.TriggerReason</p>
+                <div class="table-responsive">
+                    <table class="table table-sm table-bordered align-middle mb-0 small">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Bài kiểm tra</th>
+                                <th>Ngày</th>
+                                <th class="text-end">Điểm (/10)</th>
+                                <th>3 điểm làm mốc trước đó</th>
+                                <th class="text-end">TB 3 bài mốc</th>
+                                <th class="text-end">Mức giảm</th>
+                                <th>Kết luận tại bài</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var step in st.History)
+                            {
+                                var trClass = step.TriggeredAlertHere ? "table-danger fw-semibold"
+                                            : step.IsDropAtLeastOnePoint ? "table-warning"
+                                            : "";
+                                <tr class="@trClass">
+                                    <td><code>@step.ExamCode</code> — @step.ExamName</td>
+                                    <td>@step.ExamDate.ToString("dd/MM/yyyy")</td>
+                                    <td class="text-end fw-bold">@step.Score10.ToString("0.00")</td>
+                                    <td>
+                                        @if (step.BaselineScores is not null)
+                                        {
+                                            <span>@string.Join(" → ", step.BaselineScores.Select(x => x.ToString("0.##")))</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="text-muted">Chưa đủ 3 bài trước</span>
+                                        }
+                                    </td>
+                                    <td class="text-end">@(step.BaselineAverage?.ToString("0.00") ?? "-")</td>
+                                    <td class="text-end">
+                                        @if (step.DropAmount.HasValue)
+                                        {
+                                            var d = step.DropAmount.Value;
+                                            <span class="@(step.IsDropAtLeastOnePoint ? "text-danger fw-bold" : "text-muted")">
+                                                @(d >= 0 ? $"-{d:0.00}" : $"+{Math.Abs(d):0.00}")
+                                            </span>
+                                        }
+                                        else
+                                        {
+                                            <span>-</span>
+                                        }
+                                    </td>
+                                    <td>
+                                        @if (step.TriggeredAlertHere)
+                                        {
+                                            <span class="badge bg-danger">Bật cảnh báo (lần giảm thứ 2 liên tiếp ≥ 1,0 đ)</span>
+                                        }
+                                        else if (step.IsDropAtLeastOnePoint)
+                                        {
+                                            <span class="badge bg-warning text-dark">Giảm ≥ 1,0 đ (lần 1)</span>
+                                        }
+                                        else if (step.BaselineAverage.HasValue)
+                                        {
+                                            <span class="text-success">Bình thường</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="text-muted">Mốc khởi tạo</span>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    }
+}
+else
+{
+    <div class="alert alert-info">Chưa có dữ liệu lịch sử điểm. Hãy vào mục <a asp-action="Import">Nhập Excel</a> để nạp workbook mẫu hoặc file từ Google Sheets.</div>
+}
