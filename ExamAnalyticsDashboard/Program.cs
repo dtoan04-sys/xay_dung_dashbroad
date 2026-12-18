@@ -19,7 +19,16 @@ public class Program
     [STAThread]
     public static void Main(string[] args)
     {
-        var builder = WebApplication.CreateBuilder(args);
+        var contentRoot = Directory.Exists(Path.Combine(AppContext.BaseDirectory, "wwwroot"))
+            ? AppContext.BaseDirectory
+            : Directory.GetCurrentDirectory();
+
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            Args = args,
+            ContentRootPath = contentRoot,
+            WebRootPath = Path.Combine(contentRoot, "wwwroot")
+        });
 
         var demo = builder.Configuration.GetValue<bool>("DemoMode");
         if (demo)
