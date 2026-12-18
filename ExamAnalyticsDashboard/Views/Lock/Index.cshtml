@@ -1,0 +1,162 @@
+@model ExamAnalyticsDashboard.Models.LockScreenViewModel
+@{
+    Layout = null;
+    var isUnlockMode = Model.IsConfigured && Model.IsEnabled;
+    var displayName = string.IsNullOrWhiteSpace(Model.DisplayName) ? "Giáo viên" : Model.DisplayName.Trim();
+
+    string GetInitials(string name)
+    {
+        var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length == 0) return string.Empty;
+        if (parts.Length == 1) return parts[0][..1].ToUpperInvariant();
+        return string.Concat(parts[0][..1], parts[^1][..1]).ToUpperInvariant();
+    }
+
+    var initials = GetInitials(displayName);
+    var configPathDisplay = string.IsNullOrWhiteSpace(Model.ConfigFilePath)
+        ? @"%LocalAppData%\ExamAnalyticsDashboard\app_lock.json"
+        : Model.ConfigFilePath;
+}
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@(isUnlockMode ? "Mở khóa ứng dụng" : "Thiết lập mã khóa") · EduLens</title>
+    <link rel="icon" href="/favicon.ico" />
+    <link rel="icon" type="image/png" href="/app-icon.png" />
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+</head>
+<body class="ed-lock-body">
+    <main class="ed-lock-page">
+        <header class="ed-lock-brand">
+            <img src="/app-icon.png" alt="EduLens" width="56" height="56" class="ed-lock-brand-icon" style="border-radius: 12px; display: block;" />
+            <span class="ed-lock-wordmark">EduLens</span>
+            <p class="ed-lock-subtitle">Khóa bảo vệ dữ liệu cục bộ</p>
+        </header>
+
+        @if (isUnlockMode)
+        {
+            <section class="ed-lock-panel" aria-label="Mở khóa EduLens">
+                <div class="ed-lock-avatar" aria-hidden="true">
+                    @if (!string.IsNullOrEmpty(initials))
+                    {
+                        <span class="ed-lock-initials">@initials</span>
+                    }
+                    else
+                    {
+                        <svg class="ed-lock-avatar-icon" aria-hidden="true"><use href="#user" /></svg>
+                    }
+                </div>
+
+                <h1 class="ed-lock-name">@displayName</h1>
+
+                <form method="post" asp-controller="Lock" asp-action="Unlock" class="ed-lock-unlock-form">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
+
+                    <label for="lock-passcode" class="ed-sr-only">Nhập mã khóa</label>
+                    <div class="ed-lock-input-group">
+                        <input id="lock-passcode"
+                               type="password"
+                               name="passcode"
+                               class="ed-lock-input"
+                               placeholder="Nhập mã khóa"
+                               autofocus
+                               autocomplete="current-password"
+                               required />
+                        <button type="submit" class="ed-lock-submit">MỞ</button>
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+                    {
+                        <p class="ed-lock-error" role="alert">@Model.ErrorMessage</p>
+                    }
+                </form>
+
+                <details class="ed-lock-forgot">
+                    <summary class="ed-lock-forgot-toggle">Quên mã khóa?</summary>
+                    <div class="ed-lock-forgot-box">
+                        <p>
+                            Để đặt lại mã khóa trên máy tính này, hãy đóng ứng dụng và xóa tệp cấu hình khóa cục bộ:
+                        </p>
+                        <code class="ed-lock-code">@configPathDisplay</code>
+                        <p class="ed-lock-forgot-note">
+                            Dữ liệu điểm thi trong <strong>analytics.db</strong> hoàn toàn không bị ảnh hưởng.
+                        </p>
+                    </div>
+                </details>
+            </section>
+        }
+        else
+        {
+            <section class="ed-lock-panel ed-lock-panel-setup" aria-label="Thiết lập mã khóa ứng dụng">
+                <div class="ed-lock-avatar" aria-hidden="true">
+                    <svg class="ed-lock-avatar-icon" aria-hidden="true"><use href="#lock" /></svg>
+                </div>
+
+                <h1 class="ed-lock-setup-title">Thiết lập mã khóa ứng dụng</h1>
+                <p class="ed-lock-setup-desc">
+                    Tạo mã khóa cục bộ để bảo vệ dữ liệu điểm thi mỗi khi mở EduLens trên máy tính này.
+                </p>
+
+                <form method="post" asp-controller="Lock" asp-action="Setup" class="ed-lock-setup-form">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
+
+                    <div class="ed-lock-field">
+                        <label for="setup-display-name" class="ed-lock-label">Tên hiển thị</label>
+                        <input id="setup-display-name"
+                               type="text"
+                               name="displayName"
+                               class="ed-lock-field-input"
+                               value="@displayName"
+                               placeholder="Giáo viên"
+                               maxlength="60"
+                               autocomplete="name" />
+                    </div>
+
+                    <div class="ed-lock-field">
+                        <label for="setup-passcode" class="ed-lock-label">Mã khóa (tối thiểu 4 ký tự)</label>
+                        <input id="setup-passcode"
+                               type="password"
+                               name="passcode"
+                               class="ed-lock-field-input"
+                               placeholder="Nhập mã khóa"
+                               minlength="4"
+                               required
+                               autofocus
+                               autocomplete="new-password" />
+                    </div>
+
+                    <div class="ed-lock-field">
+                        <label for="setup-confirm-passcode" class="ed-lock-label">Xác nhận mã khóa</label>
+                        <input id="setup-confirm-passcode"
+                               type="password"
+                               name="confirmPasscode"
+                               class="ed-lock-field-input"
+                               placeholder="Nhập lại mã khóa"
+                               minlength="4"
+                               required
+                               autocomplete="new-password" />
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+                    {
+                        <p class="ed-lock-error" role="alert">@Model.ErrorMessage</p>
+                    }
+
+                    <button type="submit" class="ed-lock-btn-primary">LƯU &amp; MỞ</button>
+                </form>
+
+                <form method="post" asp-controller="Lock" asp-action="Skip" class="ed-lock-skip-form">
+                    @Html.AntiForgeryToken()
+                    <button type="submit" class="ed-lock-skip-btn">Bỏ qua, dùng không cần mã khóa</button>
+                </form>
+            </section>
+        }
+    </main>
+
+    <partial name="_Icons" />
+</body>
+</html>

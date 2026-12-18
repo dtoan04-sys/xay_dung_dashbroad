@@ -17,7 +17,12 @@ output/
 *.sqlite
 *.sqlite3
 *.key
+app_lock.json
 backups/
+webview2/
+
+# Temporary design export archives
+stitch_*.zip
 
 # Local environment & secret overrides
 .env

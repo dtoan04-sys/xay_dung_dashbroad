@@ -8,9 +8,8 @@ public class AppStoragePaths
     public string BackupDirectory { get; }
     public string ConnectionString { get; }
 
-    public AppStoragePaths(IConfiguration configuration)
+    public AppStoragePaths(string? configuredDir)
     {
-        var configuredDir = configuration["Storage:DataDirectory"];
         DataDirectory = !string.IsNullOrWhiteSpace(configuredDir)
             ? Path.GetFullPath(configuredDir)
             : Path.Combine(

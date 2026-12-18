@@ -1,265 +1,390 @@
 @model ExamAnalyticsDashboard.Models.DashboardViewModel
 @using System.Text.Json
 @{
-    ViewData["Title"] = "Phổ điểm theo lớp và bài kiểm tra";
+    ViewData["Title"] = "Phổ điểm kiểm tra";
     var labelsJson = JsonSerializer.Serialize(Model.Distribution.Select(d => d.BucketLabel));
     var countsJson = JsonSerializer.Serialize(Model.Distribution.Select(d => d.StudentCount));
+    var totalValid = Model.ValidCount > 0 ? Model.ValidCount : Model.Distribution.Sum(d => d.StudentCount);
 }
 
-<div class="d-flex justify-content-between align-items-center mb-3">
-    <div>
-        <h2 class="mb-1">Phổ điểm kiểm tra</h2>
-        <p class="text-muted mb-0">
-            Tách riêng lượt hợp lệ (bao gồm điểm 0 hợp lệ), bị khóa/không hợp lệ, chưa nộp và chưa xác định.
+<header class="ed-page-header">
+    <div class="ed-page-title-group">
+        <h1 class="ed-page-title">Tổng quan kết quả</h1>
+        <p class="ed-page-subtitle">
+            @if (Model.SelectedExam is { } test)
+            {
+                <span>@test.Subject · @test.ExamType · @test.ExamDate?.ToString("dd/MM/yyyy")</span>
+            }
+            else
+            {
+                <span>Phổ điểm và tình trạng nộp bài của lớp</span>
+            }
         </p>
     </div>
-    <a asp-action="Import" class="btn btn-primary">+ Nhập file Excel (.xlsx)</a>
-</div>
+    <div class="ed-page-actions">
+        <a asp-action="Import" class="ed-btn ed-btn-primary">
+            <svg class="ed-icon" aria-hidden="true"><use href="#upload" /></svg>
+            <span>Nhập Excel</span>
+        </a>
+    </div>
+</header>
 
 @if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
 {
-    <div class="alert alert-danger">@Model.ErrorMessage</div>
+    <div class="ed-alert is-rose" role="alert">
+        <svg class="ed-icon" aria-hidden="true"><use href="#alert" /></svg>
+        <div class="ed-alert-body">
+            <span>@Model.ErrorMessage</span>
+        </div>
+    </div>
 }
 
-<form method="get" asp-action="Index" class="card card-body mb-4 shadow-sm border-0">
-    <div class="row g-3 align-items-end">
-        <div class="col-md-5">
-            <label for="examCode" class="form-label fw-semibold">Bài kiểm tra</label>
-            <select id="examCode" name="examCode" class="form-select"
-                    onchange="this.form.elements['classCode'].value = ''; this.form.submit()">
-                @if (Model.SelectedExamCode is null)
-                {
-                    <option value="" selected disabled>Chọn bài kiểm tra</option>
-                }
-                @foreach (var exam in Model.Exams)
-                {
-                    <option value="@exam.ExamCode" selected="@(exam.ExamCode == Model.SelectedExamCode)">
-                        @exam.ExamCode — @exam.ExamName (@exam.Subject)
-                    </option>
-                }
-            </select>
-        </div>
-        <div class="col-md-4">
-            <label for="classCode" class="form-label fw-semibold">Lớp</label>
-            <select id="classCode" name="classCode" class="form-select" disabled="@(Model.Classes.Count == 0)"
-                    onchange="this.form.submit()">
-                @if (Model.SelectedClassCode is null)
-                {
-                    <option value="" selected disabled>Chọn lớp</option>
-                }
-                @foreach (var cls in Model.Classes)
-                {
-                    <option value="@cls.ClassCode" selected="@(cls.ClassCode == Model.SelectedClassCode)">
-                        @cls.ClassName (@cls.SchoolYear)
-                    </option>
-                }
-            </select>
-        </div>
-        <div class="col-md-3">
-            <button type="submit" class="btn btn-outline-primary w-100">Xem phổ điểm</button>
-        </div>
+<form method="get" asp-action="Index" class="ed-filter-bar" aria-label="Bộ lọc bài kiểm tra">
+    <div class="ed-field is-wide">
+        <label for="examCode" class="ed-label">Bài kiểm tra</label>
+        <select id="examCode" name="examCode" class="ed-select"
+                onchange="this.form.elements['classCode'].value = ''; this.form.submit()">
+            @if (Model.SelectedExamCode is null)
+            {
+                <option value="" selected disabled>Chọn bài kiểm tra</option>
+            }
+            @foreach (var exam in Model.Exams)
+            {
+                <option value="@exam.ExamCode" selected="@(exam.ExamCode == Model.SelectedExamCode)">
+                    @exam.ExamName · @exam.ExamCode
+                </option>
+            }
+        </select>
+    </div>
+    <div class="ed-field">
+        <label for="classCode" class="ed-label">Lớp</label>
+        <select id="classCode" name="classCode" class="ed-select" disabled="@(Model.Classes.Count == 0)"
+                onchange="this.form.submit()">
+            @if (Model.SelectedClassCode is null)
+            {
+                <option value="" selected disabled>Chọn lớp</option>
+            }
+            @foreach (var cls in Model.Classes)
+            {
+                <option value="@cls.ClassCode" selected="@(cls.ClassCode == Model.SelectedClassCode)">
+                    @cls.ClassName (@cls.SchoolYear)
+                </option>
+            }
+        </select>
+    </div>
+    <div class="ed-field-action">
+        <button type="submit" class="ed-btn ed-btn-primary">Xem phổ điểm</button>
     </div>
 </form>
 
-@if (Model.DataLimitations.Any())
-{
-    <div class="alert alert-info border-0 shadow-sm">
-        <div class="fw-semibold mb-1">ℹ️ Giới hạn dữ liệu nguồn cần lưu ý:</div>
-        <ul class="mb-0 small">
-            @foreach (var note in Model.DataLimitations)
-            {
-                <li>@note</li>
-            }
-        </ul>
-    </div>
-}
-
 @if (Model.Distribution.Any())
 {
-    <div class="row g-3 mb-4">
-        <div class="col-6 col-md-2">
-            <div class="card border-0 border-start border-4 border-success shadow-sm h-100">
-                <div class="card-body py-2 px-3">
-                    <div class="text-muted small">Hợp lệ</div>
-                    <div class="fs-3 fw-bold text-success">@Model.ValidCount</div>
-                    <div class="text-muted" style="font-size: 0.75rem;">
-                        Trong đó 0 đ hợp lệ: <strong>@Model.ValidZeroCount</strong>
-                    </div>
-                </div>
+    <section class="ed-kpi-grid-5" aria-label="Chỉ số tổng hợp">
+        <article class="ed-kpi-card is-primary">
+            <header class="ed-kpi-head">
+                <h2 class="ed-kpi-label">Điểm trung bình</h2>
+                <span class="ed-kpi-dot" aria-hidden="true"></span>
+            </header>
+            <p class="ed-kpi-value">@(Model.AverageScore?.ToString("0.00") ?? "-")</p>
+            <p class="ed-kpi-sub">Trung vị: <strong>@(Model.MedianScore?.ToString("0.00") ?? "-")</strong></p>
+        </article>
+
+        <article class="ed-kpi-card is-emerald">
+            <header class="ed-kpi-head">
+                <h2 class="ed-kpi-label">Lượt hợp lệ</h2>
+                <span class="ed-kpi-dot" aria-hidden="true"></span>
+            </header>
+            <p class="ed-kpi-value">@Model.ValidCount</p>
+            <p class="ed-kpi-sub">gồm <strong>@Model.ValidZeroCount</strong> điểm 0 hợp lệ</p>
+        </article>
+
+        <article class="ed-kpi-card is-rose">
+            <header class="ed-kpi-head">
+                <h2 class="ed-kpi-label">Bị khóa / Hủy</h2>
+                <span class="ed-kpi-dot" aria-hidden="true"></span>
+            </header>
+            <p class="ed-kpi-value">@Model.LockedOrInvalidCount</p>
+            <p class="ed-kpi-sub">Không vào biểu đồ</p>
+        </article>
+
+        <article class="ed-kpi-card is-amber">
+            <header class="ed-kpi-head">
+                <h2 class="ed-kpi-label">Chưa nộp</h2>
+                <span class="ed-kpi-dot" aria-hidden="true"></span>
+            </header>
+            <p class="ed-kpi-value">@Model.NotSubmittedCount</p>
+            <p class="ed-kpi-sub">Trong @Model.AssignedCount học sinh</p>
+        </article>
+
+        <article class="ed-kpi-card is-slate">
+            <header class="ed-kpi-head">
+                <h2 class="ed-kpi-label">Chưa xác định</h2>
+                <span class="ed-kpi-dot" aria-hidden="true"></span>
+            </header>
+            <p class="ed-kpi-value">@Model.UnknownCount</p>
+            <p class="ed-kpi-sub">Thiếu trạng thái nguồn</p>
+        </article>
+    </section>
+
+    <div class="ed-overview-charts">
+    <section class="ed-card" aria-label="Biểu đồ phổ điểm theo khoảng">
+        <header class="ed-card-header">
+            <h2 class="ed-card-title">
+                Phổ điểm kiểm tra
+            </h2>
+            <div class="ed-row">
+                <a class="ed-btn ed-btn-ghost ed-btn-sm"
+                   asp-action="ItemAnalysis"
+                   asp-route-examCode="@Model.SelectedExamCode"
+                   asp-route-classCode="@Model.SelectedClassCode">
+                    <span>Phân tích từng câu</span>
+                    <svg class="ed-icon is-sm" aria-hidden="true"><use href="#arrow-right" /></svg>
+                </a>
             </div>
-        </div>
-        <div class="col-6 col-md-2">
-            <div class="card border-0 border-start border-4 border-danger shadow-sm h-100">
-                <div class="card-body py-2 px-3">
-                    <div class="text-muted small">Bị khóa / Hủy</div>
-                    <div class="fs-3 fw-bold text-danger">@Model.LockedOrInvalidCount</div>
-                    <div class="text-muted" style="font-size: 0.75rem;">Không vào biểu đồ</div>
-                </div>
+        </header>
+        <div class="ed-card-body">
+            @if (totalValid == 0)
+            {
+                <p class="ed-no-scores">Chưa có bài hợp lệ để vẽ phổ điểm. Hãy xem tình trạng nộp bài hoặc chọn bài kiểm tra khác.</p>
+            }
+            else
+            {
+            <div class="ed-chart-box">
+                <canvas id="scoreChart" aria-label="Biểu đồ cột phân bố điểm kiểm tra"></canvas>
             </div>
+            <p class="ed-axis-note">Số học sinh theo khoảng điểm · @totalValid lượt hợp lệ</p>
+            }
         </div>
-        <div class="col-6 col-md-2">
-            <div class="card border-0 border-start border-4 border-secondary shadow-sm h-100">
-                <div class="card-body py-2 px-3">
-                    <div class="text-muted small">Chưa nộp</div>
-                    <div class="fs-3 fw-bold text-secondary">@Model.NotSubmittedCount</div>
-                    <div class="text-muted" style="font-size: 0.75rem;">Trên @Model.AssignedCount HS giao bài</div>
-                </div>
+    </section>
+    <section class="ed-card">
+        <header class="ed-card-header"><h2 class="ed-card-title">Tình trạng nộp bài</h2></header>
+        <div class="ed-breakdown">
+            <div class="ed-ring">
+                <canvas id="statusChart" aria-hidden="true"></canvas>
+                <div><strong>@Model.AssignedCount</strong>học sinh</div>
             </div>
+            <dl>
+                <dt>Hợp lệ</dt><dd>@Model.ValidCount</dd>
+                <dt>Bị khóa / Hủy</dt><dd>@Model.LockedOrInvalidCount</dd>
+                <dt>Chưa nộp</dt><dd>@Model.NotSubmittedCount</dd>
+                <dt>Chưa xác định</dt><dd>@Model.UnknownCount</dd>
+            </dl>
         </div>
-        <div class="col-6 col-md-2">
-            <div class="card border-0 border-start border-4 border-warning shadow-sm h-100">
-                <div class="card-body py-2 px-3">
-                    <div class="text-muted small">Chưa xác định</div>
-                    <div class="fs-3 fw-bold text-warning">@Model.UnknownCount</div>
-                    <div class="text-muted" style="font-size: 0.75rem;">Thiếu trạng thái nguồn</div>
-                </div>
-            </div>
-        </div>
-        <div class="col-12 col-md-4">
-            <div class="card border-0 border-start border-4 border-primary shadow-sm h-100">
-                <div class="card-body py-2 px-3 d-flex justify-content-between align-items-center">
-                    <div>
-                        <div class="text-muted small">Điểm TB (thang 10)</div>
-                        <div class="fs-3 fw-bold text-primary">@(Model.AverageScore?.ToString("0.00") ?? "-")</div>
-                    </div>
-                    <div class="text-end">
-                        <div class="text-muted small">Trung vị</div>
-                        <div class="fs-4 fw-semibold text-dark">@(Model.MedianScore?.ToString("0.00") ?? "-")</div>
-                    </div>
-                </div>
-            </div>
-        </div>
+    </section>
     </div>
 
-    <div class="row g-4 mb-4">
-        <div class="col-lg-8">
-            <div class="card shadow-sm border-0">
-                <div class="card-header bg-white fw-semibold d-flex justify-content-between">
-                    <span>Biểu đồ phổ điểm — @Model.SelectedExamCode / Lớp @Model.SelectedClassCode</span>
-                    <a class="small text-decoration-none"
-                       asp-action="ItemAnalysis"
-                       asp-route-examCode="@Model.SelectedExamCode"
-                       asp-route-classCode="@Model.SelectedClassCode">
-                        Xem phân tích từng câu →
-                    </a>
-                </div>
-                <div class="card-body">
-                    <canvas id="scoreChart" height="145"></canvas>
-                </div>
-            </div>
+    <details class="ed-details">
+        <summary class="ed-details-summary">
+            <span>Bảng chi tiết theo khoảng điểm (@Model.Distribution.Count khoảng)</span>
+            <svg class="ed-icon is-sm ed-chevron" aria-hidden="true"><use href="#chevron-down" /></svg>
+        </summary>
+        <div class="ed-table-wrap" role="region" aria-label="Chi tiết theo khoảng điểm" tabindex="0">
+            <table class="ed-table">
+                <thead>
+                    <tr>
+                        <th scope="col">Khoảng điểm (thang 10)</th>
+                        <th scope="col" class="ed-num">Số học sinh</th>
+                        <th scope="col" class="ed-num">Tỷ lệ</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var row in Model.Distribution)
+                    {
+                        var pct = totalValid > 0 ? (row.StudentCount * 100.0 / totalValid) : 0.0;
+                        <tr>
+                            <td class="ed-code">@row.BucketLabel</td>
+                            <td class="ed-num"><strong>@row.StudentCount</strong></td>
+                            <td class="ed-num ed-text-muted">@pct.ToString("0.0")%</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
         </div>
-        <div class="col-lg-4">
-            <div class="card shadow-sm border-0">
-                <div class="card-header bg-white fw-semibold">Bảng chi tiết theo khoảng điểm</div>
-                <div class="card-body p-0">
-                    <table class="table table-sm table-striped mb-0">
-                        <thead>
-                            <tr>
-                                <th class="ps-3">Khoảng điểm (thang 10)</th>
-                                <th class="text-end pe-3">Số học sinh</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @foreach (var row in Model.Distribution)
-                            {
-                                <tr>
-                                    <td class="ps-3"><code>@row.BucketLabel</code></td>
-                                    <td class="text-end pe-3 fw-semibold">@row.StudentCount</td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-    </div>
+    </details>
 
     @if (Model.NonValidSubmissions.Any())
     {
-        <div class="card shadow-sm border-0">
-            <div class="card-header bg-white fw-semibold">
-                Danh sách lượt bị khóa / không hợp lệ / chưa xác định (đã giả danh học sinh)
-            </div>
-            <div class="card-body p-0">
-                <div class="table-responsive">
-                    <table class="table table-sm table-hover mb-0">
-                        <thead class="table-light">
+        <details class="ed-details" open>
+            <summary class="ed-details-summary">
+                <span>Bài làm cần kiểm tra (@Model.NonValidSubmissions.Count lượt)</span>
+                <svg class="ed-icon is-sm ed-chevron" aria-hidden="true"><use href="#chevron-down" /></svg>
+            </summary>
+            <div class="ed-table-wrap" role="region" aria-label="Bài làm cần kiểm tra" tabindex="0">
+                <table class="ed-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Mã HS (giả danh)</th>
+                            <th scope="col">Trạng thái</th>
+                            <th scope="col" class="ed-num">Điểm ghi nhận</th>
+                            <th scope="col">Lý do từ nguồn</th>
+                            <th scope="col" class="ed-num">Thời điểm nộp</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var item in Model.NonValidSubmissions)
+                        {
+                            var badgeClass = item.Status == "LOCKED" ? "is-rose"
+                                           : item.Status == "INVALID" ? "is-slate"
+                                           : "is-amber";
                             <tr>
-                                <th class="ps-3">Mã lượt làm</th>
-                                <th>Mã HS (giả danh)</th>
-                                <th>Trạng thái</th>
-                                <th>Điểm ghi nhận</th>
-                                <th>Lý do từ nguồn</th>
-                                <th class="pe-3">Thời điểm nộp</th>
+                                <td class="ed-code">@item.StudentPseudoId</td>
+                                <td>
+                                    <span class="ed-badge @badgeClass">
+                                        <span class="ed-badge-dot" aria-hidden="true"></span>
+                                        @item.StatusLabel
+                                    </span>
+                                </td>
+                                <td class="ed-num">@(item.Score10?.ToString("0.00") ?? "-")</td>
+                                <td class="ed-text-subtle">@(string.IsNullOrWhiteSpace(item.InvalidReason) ? "-" : item.InvalidReason)</td>
+                                <td class="ed-num ed-text-muted">@item.SubmittedAt.ToString("dd/MM/yyyy HH:mm")</td>
                             </tr>
-                        </thead>
-                        <tbody>
-                            @foreach (var item in Model.NonValidSubmissions)
-                            {
-                                var badge = item.Status == "LOCKED" ? "bg-danger"
-                                          : item.Status == "INVALID" ? "bg-secondary"
-                                          : "bg-warning text-dark";
-                                <tr>
-                                    <td class="ps-3"><code>@item.SubmissionCode</code></td>
-                                    <td><code>@item.StudentPseudoId</code></td>
-                                    <td><span class="badge @badge">@item.StatusLabel</span></td>
-                                    <td>@(item.Score10?.ToString("0.00") ?? "-")</td>
-                                    <td>@item.InvalidReason</td>
-                                    <td class="pe-3 small text-muted">@item.SubmittedAt.ToString("dd/MM/yyyy HH:mm")</td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                </div>
+                        }
+                    </tbody>
+                </table>
             </div>
-        </div>
+        </details>
     }
 }
 else if (!string.IsNullOrWhiteSpace(Model.FilterMessage))
 {
-    <div class="alert alert-warning">@Model.FilterMessage</div>
+    <div class="ed-alert is-amber" role="status">
+        <svg class="ed-icon" aria-hidden="true"><use href="#alert" /></svg>
+        <div class="ed-alert-body">
+            <span>@Model.FilterMessage</span>
+        </div>
+    </div>
 }
 else
 {
-    <div class="card border-0 shadow-sm p-4 text-center">
-        <h5 class="mb-2">Chưa có dữ liệu bài kiểm tra</h5>
-        <p class="text-muted mb-3">
-            Chọn một file Excel (<code>.xlsx</code>) tải từ Google Sheets hoặc nạp ngay bộ dữ liệu mẫu <strong>Tin học 10</strong> để xem thử.
+    <section class="ed-empty" aria-label="Chưa có dữ liệu">
+        <span class="ed-empty-icon" aria-hidden="true">
+            <svg class="ed-icon is-xl" aria-hidden="true"><use href="#file-excel" /></svg>
+        </span>
+        <h2 class="ed-empty-title">Chưa có dữ liệu bài kiểm tra</h2>
+        <p class="ed-empty-text">
+            Chọn một file Excel (.xlsx) tải từ Google Sheets hoặc nạp ngay bộ dữ liệu mẫu <strong>Tin học 10</strong> để xem thử.
         </p>
-        <div>
-            <a asp-action="Import" class="btn btn-primary">Đi tới trang Nhập Excel (.xlsx)</a>
+        <a asp-action="Import" class="ed-btn ed-btn-primary">
+            <svg class="ed-icon" aria-hidden="true"><use href="#upload" /></svg>
+            <span>Đi tới trang Nhập Excel (.xlsx)</span>
+        </a>
+    </section>
+}
+
+@if (Model.DataLimitations.Any())
+{
+    <div class="ed-alert is-info" role="region" aria-label="Giới hạn dữ liệu nguồn">
+        <svg class="ed-icon" aria-hidden="true"><use href="#info" /></svg>
+        <div class="ed-alert-body">
+            <div><strong>Lưu ý dữ liệu nguồn:</strong></div>
+            <ul style="padding-left: 18px; display: flex; flex-direction: column; gap: 4px;">
+                @foreach (var note in Model.DataLimitations)
+                {
+                    <li>@note</li>
+                }
+            </ul>
         </div>
     </div>
 }
 
 @section Scripts {
     <script>
-        const ctx = document.getElementById('scoreChart');
-        if (ctx && typeof Chart !== 'undefined') {
-            new Chart(ctx, {
+        (() => {
+            const canvas = document.getElementById('scoreChart');
+            const ring = document.getElementById('statusChart');
+            if (!ring || typeof Chart === 'undefined') return;
+            new Chart(ring, {
+                type: 'doughnut',
+                data: {
+                    labels: ['Hợp lệ', 'Bị khóa / Hủy', 'Chưa nộp', 'Chưa xác định'],
+                    datasets: [{
+                        data: [@Model.ValidCount, @Model.LockedOrInvalidCount, @Model.NotSubmittedCount, @Model.UnknownCount],
+                        backgroundColor: ['#10B981', '#EF535B', '#F59E0B', '#94A3B8'],
+                        borderWidth: 2
+                    }]
+                },
+                options: { animation: false, cutout: '76%', plugins: { legend: { display: false } } }
+            });
+            if (!canvas) return;
+
+            const labels = @Html.Raw(labelsJson);
+            const counts = @Html.Raw(countsJson);
+            const maxCount = Math.max(1, ...counts);
+
+            const barValueLabelsPlugin = {
+                id: 'barValueLabels',
+                afterDatasetsDraw(chart) {
+                    const { ctx } = chart;
+                    const meta = chart.getDatasetMeta(0);
+                    if (!meta || !meta.data) return;
+
+                    ctx.save();
+                    ctx.font = '500 12px system-ui, -apple-system, "Segoe UI", "Inter", sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'bottom';
+
+                    meta.data.forEach((bar, index) => {
+                        const value = counts[index];
+                        ctx.fillStyle = value > 0 ? '#0F172A' : '#64748B';
+                        ctx.fillText(String(value), bar.x, bar.y - 6);
+                    });
+                    ctx.restore();
+                }
+            };
+
+            new Chart(canvas, {
                 type: 'bar',
                 data: {
-                    labels: @Html.Raw(labelsJson),
+                    labels,
                     datasets: [{
                         label: 'Số học sinh hợp lệ',
-                        data: @Html.Raw(countsJson),
-                        backgroundColor: 'rgba(13, 110, 253, 0.78)',
-                        borderColor: 'rgba(13, 110, 253, 1)',
-                        borderWidth: 1,
-                        borderRadius: 4
+                        data: counts,
+                        backgroundColor: counts.map(v => v > 0 ? '#2563EB' : '#F1F5F9'),
+                        hoverBackgroundColor: counts.map(v => v > 0 ? '#1D4ED8' : '#E2E8F0'),
+                        borderRadius: { topLeft: 6, topRight: 6 },
+                        borderSkipped: 'bottom',
+                        maxBarThickness: 44
                     }]
                 },
                 options: {
                     responsive: true,
-                    plugins: { legend: { display: false } },
+                    maintainAspectRatio: false,
+                    animation: false,
+                    layout: { padding: { top: 6 } },
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            backgroundColor: '#0F172A',
+                            padding: 10,
+                            cornerRadius: 8,
+                            callbacks: {
+                                label: (ctx) => `${ctx.parsed.y} lượt hợp lệ`
+                            }
+                        }
+                    },
                     scales: {
+                        x: {
+                            grid: { display: false },
+                            border: { color: '#CBD5E1' },
+                            ticks: { color: '#64748B' }
+                        },
                         y: {
                             beginAtZero: true,
-                            ticks: { stepSize: 1, precision: 0 }
+                            suggestedMax: maxCount + Math.max(1, Math.ceil(maxCount * 0.15)),
+                            border: { display: false },
+                            grid: {
+                                color: '#E2E8F0',
+                                tickBorderDash: [4, 4]
+                            },
+                            ticks: {
+                                precision: 0,
+                                color: '#64748B'
+                            }
                         }
                     }
-                }
+                },
+                plugins: [barValueLabelsPlugin]
             });
-        }
+        })();
     </script>
 }

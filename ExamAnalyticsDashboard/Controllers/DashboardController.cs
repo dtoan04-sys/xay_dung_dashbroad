@@ -8,6 +8,7 @@ namespace ExamAnalyticsDashboard.Controllers;
 
 public class DashboardController : Controller
 {
+    private static readonly object SampleWorkbookLock = new();
     private readonly AppDbContext _db;
     private readonly AnalyticsService _analytics;
     private readonly ExcelImportService _importer;
@@ -33,18 +34,33 @@ public class DashboardController : Controller
 
     public async Task<IActionResult> Index(string? examCode, string? classCode)
     {
+        if (string.IsNullOrEmpty(examCode) && IsDemo)
+            examCode = "TIN10-TEST-TX05";
         var vm = await _analytics.GetScoreDistributionAsync(examCode, classCode);
         return View(vm);
     }
 
+    private bool IsDemo => HttpContext.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("DemoMode");
+
     public async Task<IActionResult> ItemAnalysis(string? examCode, string? classCode, string? examVersion)
     {
+        if (string.IsNullOrEmpty(examCode) && IsDemo)
+        {
+            examCode = "TIN10-TEST-TX05";
+            classCode ??= "10TEST1";
+        }
         var vm = await _analytics.GetItemAnalysisAsync(examCode, classCode, examVersion);
         return View(vm);
     }
 
     public async Task<IActionResult> DropAlerts(string? subject, string? equivalentGroup, string? classCode)
     {
+        if (string.IsNullOrEmpty(subject) && IsDemo)
+        {
+            subject = "Tin học 10";
+            equivalentGroup = "TX-TEST";
+            classCode ??= "10TEST1";
+        }
         var vm = await _analytics.GetDropAlertsAsync(subject, equivalentGroup, classCode);
         return View(vm);
     }
@@ -92,9 +108,7 @@ public class DashboardController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> ImportSampleWorkbook()
     {
-        var samplePath = GetSampleWorkbookPath();
-        if (!System.IO.File.Exists(samplePath))
-            SampleWorkbookGenerator.GenerateTinHoc10Sample(samplePath);
+        var samplePath = EnsureSampleWorkbook();
 
         await using var stream = System.IO.File.OpenRead(samplePath);
         var result = await _importer.ImportWorkbookAsync(stream, Path.GetFileName(samplePath));
@@ -105,14 +119,55 @@ public class DashboardController : Controller
     [HttpGet]
     public IActionResult DownloadSampleWorkbook()
     {
-        var samplePath = GetSampleWorkbookPath();
-        if (!System.IO.File.Exists(samplePath))
-            SampleWorkbookGenerator.GenerateTinHoc10Sample(samplePath);
+        var samplePath = EnsureSampleWorkbook();
 
         var bytes = System.IO.File.ReadAllBytes(samplePath);
         return File(bytes,
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "TinHoc10_Mau_Demo.xlsx");
+            Path.GetFileName(samplePath));
+    }
+
+    [HttpGet]
+    public IActionResult Backup(string? backupMessage = null)
+    {
+        var backups = _backup.ListBackups()
+            .Select(f => new BackupFileRow
+            {
+                FileName = f.Name,
+                CreatedAt = f.LastWriteTime,
+                SizeBytes = f.Length
+            })
+            .ToList();
+
+        var dbFile = new FileInfo(_paths.DatabasePath);
+        var vm = new BackupPageViewModel
+        {
+            DatabasePath = _paths.DatabasePath,
+            DatabaseSizeBytes = dbFile.Exists ? dbFile.Length : 0,
+            BackupDirectory = _paths.BackupDirectory,
+            Backups = backups,
+            LastBackupAt = backups.FirstOrDefault()?.CreatedAt,
+            BackupMessage = backupMessage
+        };
+
+        return View(vm);
+    }
+
+    [HttpGet]
+    public IActionResult DownloadBackup(string backupFileName)
+    {
+        if (string.IsNullOrWhiteSpace(backupFileName))
+            return NotFound();
+
+        var safeName = Path.GetFileName(backupFileName);
+        if (string.IsNullOrWhiteSpace(safeName))
+            return NotFound();
+
+        var fullPath = Path.Combine(_paths.BackupDirectory, safeName);
+        if (!System.IO.File.Exists(fullPath))
+            return NotFound();
+
+        return PhysicalFile(fullPath, "application/octet-stream", safeName);
     }
 
     [HttpPost]
@@ -120,7 +175,7 @@ public class DashboardController : Controller
     public IActionResult CreateBackup()
     {
         var path = _backup.CreateBackup();
-        return RedirectToAction(nameof(Import), new
+        return RedirectToAction(nameof(Backup), new
         {
             backupMessage = $"Đã tạo bản sao lưu SQLite thành công: {Path.GetFileName(path)}"
         });
@@ -134,15 +189,50 @@ public class DashboardController : Controller
         var msg = ok
             ? $"Đã khôi phục dữ liệu từ bản sao lưu '{Path.GetFileName(backupFileName)}'."
             : $"Không tìm thấy bản sao lưu '{Path.GetFileName(backupFileName)}'.";
-        return RedirectToAction(nameof(Import), new { backupMessage = msg });
+        return RedirectToAction(nameof(Backup), new { backupMessage = msg });
     }
 
     private string GetSampleWorkbookPath()
     {
-        var sharedDataDir = Path.GetFullPath(Path.Combine(_env.ContentRootPath, "..", "data"));
-        if (Directory.Exists(sharedDataDir))
-            return Path.Combine(sharedDataDir, "TinHoc10_Mau_Demo.xlsx");
-        return Path.Combine(_paths.DataDirectory, "TinHoc10_Mau_Demo.xlsx");
+        const string extendedSample = "TinHoc10_KiemThu_MoRong.xlsx";
+        var packagedSample = Path.Combine(_env.ContentRootPath, "data", extendedSample);
+        if (System.IO.File.Exists(packagedSample))
+            return packagedSample;
+
+        var projectSample = Path.GetFullPath(Path.Combine(_env.ContentRootPath, "..", "data", extendedSample));
+        if (System.IO.File.Exists(projectSample))
+            return projectSample;
+
+        return Path.Combine(_paths.DataDirectory, "TinHoc10_Mau_Demo_v2.xlsx");
+    }
+
+    private string EnsureSampleWorkbook()
+    {
+        var path = GetSampleWorkbookPath();
+        lock (SampleWorkbookLock)
+        {
+            if (System.IO.File.Exists(path))
+                return path;
+
+            var temporaryPath = Path.Combine(_paths.DataDirectory, $"sample-{Guid.NewGuid():N}.xlsx");
+            try
+            {
+                SampleWorkbookGenerator.GenerateTinHoc10Sample(temporaryPath);
+                try
+                {
+                    System.IO.File.Move(temporaryPath, path);
+                }
+                catch (IOException) when (System.IO.File.Exists(path))
+                {
+                    // Một tiến trình khác đã ghi xong cùng bộ mẫu.
+                }
+            }
+            finally
+            {
+                System.IO.File.Delete(temporaryPath);
+            }
+            return path;
+        }
     }
 
     private async Task<ImportPageViewModel> BuildImportPageViewModelAsync(ExcelImportResult? result, string? backupMessage)

@@ -130,6 +130,13 @@ public class ExcelImportResult
     public int AssignmentsUpserted { get; set; }
     public int SubmissionsUpserted { get; set; }
     public int AnswersUpserted { get; set; }
+    public int AnswerItemsUpserted { get; set; }
+    public int QuestionBanksUpserted { get; set; }
+    public int BankQuestionsUpserted { get; set; }
+    public int BankQuestionItemsUpserted { get; set; }
+    public int SpecificationsUpserted { get; set; }
+    public int ExamMatricesUpserted { get; set; }
+    public int InProgressSessionsUpserted { get; set; }
     public int LockedOrInvalidCount { get; set; }
     public int UnknownStatusCount { get; set; }
     public List<string> Errors { get; set; } = new();
@@ -153,4 +160,14 @@ public class BackupFileRow
     public string FileName { get; set; } = "";
     public DateTime CreatedAt { get; set; }
     public long SizeBytes { get; set; }
+}
+
+public class BackupPageViewModel
+{
+    public string DatabasePath { get; set; } = "";
+    public long DatabaseSizeBytes { get; set; }
+    public string BackupDirectory { get; set; } = "";
+    public List<BackupFileRow> Backups { get; set; } = new();
+    public DateTime? LastBackupAt { get; set; }
+    public string? BackupMessage { get; set; }
 }

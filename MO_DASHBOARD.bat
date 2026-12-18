@@ -1,9 +1,14 @@
 @echo off
-title ExamAnalytics Dashboard (SQLite - Offline)
-cd /d "%~dp0ExamAnalyticsDashboard"
-if exist "bin\Release\net10.0\win-x64\publish\ExamAnalyticsDashboard.exe" (
-    "bin\Release\net10.0\win-x64\publish\ExamAnalyticsDashboard.exe" --open-browser
-) else (
-    dotnet run -- --open-browser
+setlocal
+title EduLens - Windows Demo
+set "DemoMode=true"
+set "ASPNETCORE_URLS="
+if exist "%~dp0output\EduLens_Demo\EduLens.exe" (
+    cd /d "%~dp0output\EduLens_Demo" || exit /b 1
+    start "" "EduLens.exe"
+    exit /b
 )
-pause
+cd /d "%~dp0ExamAnalyticsDashboard" || exit /b 1
+set "ASPNETCORE_ENVIRONMENT=Development"
+dotnet run --no-launch-profile
+if errorlevel 1 pause

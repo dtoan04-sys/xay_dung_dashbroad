@@ -1,67 +1,130 @@
-﻿<!DOCTYPE html>
+@inject Microsoft.Extensions.Configuration.IConfiguration Config
+@inject ExamAnalyticsDashboard.Services.AppLockService AppLock
+@{
+    var controller = ViewContext.RouteData.Values["controller"]?.ToString() ?? string.Empty;
+    var action = ViewContext.RouteData.Values["action"]?.ToString() ?? string.Empty;
+    var home = Model as DashboardViewModel;
+    var items = Model as ItemAnalysisViewModel;
+    var exam = home?.SelectedExam ?? items?.Exams.FirstOrDefault(e => e.ExamCode == items.SelectedExamCode);
+    var classroom = home?.SelectedClassCode ?? items?.SelectedClassCode;
+    var isLockEnabled = AppLock.GetState().IsEnabled;
+
+    bool IsPage(string page, string ctrl = "Dashboard") =>
+        string.Equals(controller, ctrl, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(action, page, StringComparison.OrdinalIgnoreCase);
+    string NavClass(string page, string ctrl = "Dashboard") => IsPage(page, ctrl) ? "ed-nav-link active" : "ed-nav-link";
+    string? AriaCurrent(string page, string ctrl = "Dashboard") => IsPage(page, ctrl) ? "page" : null;
+}
+<!DOCTYPE html>
 <html lang="vi">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>@ViewData["Title"] - ExamAnalyticsDashboard</title>
-    <script type="importmap"></script>
-    <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
+    <title>@ViewData["Title"] · EduLens</title>
+    <link rel="icon" href="/favicon.ico" />
+    <link rel="icon" type="image/png" href="/app-icon.png" />
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
-    <link rel="stylesheet" href="~/ExamAnalyticsDashboard.styles.css" asp-append-version="true" />
 </head>
-<body class="bg-light">
-    <header>
-        <nav class="navbar navbar-expand-md navbar-dark bg-primary shadow-sm mb-4">
-            <div class="container">
-                <a class="navbar-brand fw-bold" asp-controller="Dashboard" asp-action="Index">
-                    📊 ExamAnalytics Dashboard
+<body>
+    <div class="ed-shell">
+        <aside class="ed-sidebar" aria-label="Thanh điều hướng chính">
+            <div class="ed-sidebar-top">
+                <a class="ed-brand" asp-controller="Dashboard" asp-action="Index">
+                    <img src="/app-icon.png" alt="" width="32" height="32" class="ed-brand-icon" style="border-radius: 8px; display: block; flex-shrink: 0;" />
+                    <span class="ed-brand-name">EduLens</span>
                 </a>
-                <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav"
-                        aria-controls="mainNav" aria-expanded="false" aria-label="Toggle navigation">
-                    <span class="navbar-toggler-icon"></span>
-                </button>
-                <div class="collapse navbar-collapse" id="mainNav">
-                    <ul class="navbar-nav me-auto">
-                        <li class="nav-item">
-                            <a class="nav-link @(ViewContext.RouteData.Values["action"]?.ToString() == "Index" ? "active fw-semibold" : "")"
-                               asp-controller="Dashboard" asp-action="Index">Phổ điểm</a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link @(ViewContext.RouteData.Values["action"]?.ToString() == "ItemAnalysis" ? "active fw-semibold" : "")"
-                               asp-controller="Dashboard" asp-action="ItemAnalysis">Phân tích câu hỏi</a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link @(ViewContext.RouteData.Values["action"]?.ToString() == "DropAlerts" ? "active fw-semibold" : "")"
-                               asp-controller="Dashboard" asp-action="DropAlerts">Cảnh báo tụt điểm</a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link @(ViewContext.RouteData.Values["action"]?.ToString() == "Import" ? "active fw-semibold" : "")"
-                               asp-controller="Dashboard" asp-action="Import">Nhập Excel &amp; Sao lưu</a>
-                        </li>
-                    </ul>
-                    <span class="navbar-text small text-white-50">
-                        Chạy cục bộ (SQLite · Offline)
+
+                <nav class="ed-nav" aria-label="Điều hướng chính">
+                    <div class="ed-nav-group">
+                        <p class="ed-nav-label">PHÂN TÍCH</p>
+                        <a class="@NavClass("Index")"
+                           aria-current="@AriaCurrent("Index")"
+                           asp-controller="Dashboard"
+                           asp-action="Index"
+                           asp-route-examCode="@exam?.ExamCode"
+                           asp-route-classCode="@classroom">
+                            <svg class="ed-icon" aria-hidden="true"><use href="#grid" /></svg>
+                            <span>Tổng quan</span>
+                        </a>
+                        <a class="@NavClass("ItemAnalysis")"
+                           aria-current="@AriaCurrent("ItemAnalysis")"
+                           asp-controller="Dashboard"
+                           asp-action="ItemAnalysis"
+                           asp-route-examCode="@exam?.ExamCode"
+                           asp-route-classCode="@classroom">
+                            <svg class="ed-icon" aria-hidden="true"><use href="#quiz" /></svg>
+                            <span>Phân tích câu hỏi</span>
+                        </a>
+                        <a class="@NavClass("DropAlerts")"
+                           aria-current="@AriaCurrent("DropAlerts")"
+                           asp-controller="Dashboard"
+                           asp-action="DropAlerts"
+                           asp-route-subject="@exam?.Subject"
+                           asp-route-equivalentGroup="@exam?.EquivalentGroup"
+                           asp-route-classCode="@classroom">
+                            <svg class="ed-icon" aria-hidden="true"><use href="#bell" /></svg>
+                            <span>Cảnh báo tụt điểm</span>
+                        </a>
+                    </div>
+
+                    <div class="ed-nav-group">
+                        <p class="ed-nav-label">DỮ LIỆU</p>
+                        <a class="@NavClass("Import")"
+                           aria-current="@AriaCurrent("Import")"
+                           asp-controller="Dashboard"
+                           asp-action="Import">
+                            <svg class="ed-icon" aria-hidden="true"><use href="#upload" /></svg>
+                            <span>Nhập Excel</span>
+                        </a>
+                        <a class="@NavClass("Backup")"
+                           aria-current="@AriaCurrent("Backup")"
+                           asp-controller="Dashboard"
+                           asp-action="Backup">
+                            <svg class="ed-icon" aria-hidden="true"><use href="#database" /></svg>
+                            <span>Sao lưu dữ liệu</span>
+                        </a>
+                        <a class="@NavClass("Settings", "Lock")"
+                           aria-current="@AriaCurrent("Settings", "Lock")"
+                           asp-controller="Lock"
+                           asp-action="Settings">
+                            <svg class="ed-icon" aria-hidden="true"><use href="#lock" /></svg>
+                            <span>Khóa ứng dụng</span>
+                        </a>
+                    </div>
+                </nav>
+            </div>
+
+            <div class="ed-sidebar-footer">
+                @if (isLockEnabled)
+                {
+                    <form method="post" asp-controller="Lock" asp-action="LockNow" class="ed-quick-lock-form">
+                        @Html.AntiForgeryToken()
+                        <button type="submit" class="ed-btn ed-btn-secondary ed-btn-block ed-quick-lock-btn">
+                            <svg class="ed-icon is-sm" aria-hidden="true"><use href="#lock" /></svg>
+                            <span>Khóa màn hình</span>
+                        </button>
+                    </form>
+                }
+                <div class="ed-privacy-card" role="status">
+                    <span class="ed-privacy-icon" aria-hidden="true">
+                        <svg class="ed-icon" aria-hidden="true"><use href="#shield" /></svg>
                     </span>
+                    <div class="ed-privacy-text">
+                        <strong class="ed-privacy-title">Lưu trên máy này</strong>
+                        <span class="ed-privacy-sub">@(Config.GetValue<bool>("DemoMode") ? "Bản demo · Ngoại tuyến" : "Hoạt động ngoại tuyến · SQLite")</span>
+                    </div>
                 </div>
             </div>
-        </nav>
-    </header>
+        </aside>
 
-    <div class="container">
-        <main role="main" class="pb-5">
-            @RenderBody()
+        <main class="ed-main">
+            <div class="ed-container">
+                @RenderBody()
+            </div>
         </main>
     </div>
 
-    <footer class="border-top footer text-muted bg-white py-3">
-        <div class="container small d-flex justify-content-between">
-            <span>&copy; 2026 ExamAnalyticsDashboard — Phân tích kết quả kiểm tra trên máy giáo viên (SQLite cục bộ)</span>
-            <span>Dữ liệu học sinh đã được giả danh hóa (HMAC-SHA256)</span>
-        </div>
-    </footer>
-
-    <script src="~/lib/jquery/dist/jquery.min.js"></script>
-    <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+    <partial name="_Icons" />
     <script src="~/lib/chartjs/chart.umd.min.js"></script>
     <script src="~/js/site.js" asp-append-version="true"></script>
     @await RenderSectionAsync("Scripts", required: false)

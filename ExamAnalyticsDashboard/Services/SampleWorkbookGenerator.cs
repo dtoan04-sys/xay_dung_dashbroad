@@ -104,7 +104,7 @@ public static class SampleWorkbookGenerator
                 wsKq.Cell(r, 7).Value = item.Status;
                 wsKq.Cell(r, 8).Value = item.Reason;
                 wsKq.Cell(r, 9).Value = txDates[e];
-                wsKq.Cell(r, 10).Value = "DE-A";
+                wsKq.Cell(r, 10).Value = txCodes[e] == "TIN10-KT05" && kv.Key == "00104" ? "DE-B" : "DE-A";
                 wsKq.Cell(r, 11).Value = 1;
                 r++;
             }
@@ -145,43 +145,36 @@ public static class SampleWorkbookGenerator
             r++;
         }
 
-        // 5. Tab BaiLam cho TIN10-KT05 (lớp 10A1, 9 lượt hợp lệ)
-        // 6 câu hỏi tổng 10 điểm:
-        // Q01 (1.0đ): Ai cũng đúng (p=1.00 -> Pearson không tính được do không có biến thiên)
-        // Q02 (2.0đ): Câu phân biệt tốt (r > 0)
-        // Q03 (2.0đ): Câu điểm từng phần (0, 0.5, 1.0, 1.5, 2.0), có HS bỏ trống
-        // Q04 (2.0đ): Câu có Pearson ÂM (r < 0) - HS điểm cao làm sai, HS điểm thấp làm đúng!
-        // Q05 (1.5đ): Câu trung bình, phân biệt tốt
-        // Q06 (1.5đ): Câu khó, phân biệt tốt
+        // Tab BaiLam ghi đủ 6 câu cho 9 lượt hợp lệ của lớp 10A1 trong bài TIN10-KT05.
+        // Điểm tối đa cộng thành 10. Đề A kiểm thử câu Q01 không có biến thiên,
+        // Q03 có điểm từng phần và Q04 có Pearson âm. Đề B chứa lượt 0 điểm hợp lệ.
         var wsBl = wb.Worksheets.Add("BaiLam");
         WriteRow(wsBl, 1, "MaLuotLam", "MaCau", "PhienBanCau", "MaPhienBanDe", "ViTri", "DiemDat", "DiemToiDa", "BoTrong");
 
         var itemScores = new Dictionary<string, (double Q1, double Q2, double Q3, bool Q3Blank, double Q4, double Q5, double Q6)>
         {
-            // HS điểm cao (00107=9.5, 00108=9.0, 00102=8.0, 00109=7.5): làm đúng Q2, Q3, Q5, Q6 nhưng SAI Q4!
-            ["SUB-TIN10-KT05-00107"] = (1.0, 2.0, 2.0, false, 0.0, 1.5, 1.5),
-            ["SUB-TIN10-KT05-00108"] = (1.0, 2.0, 2.0, false, 0.0, 1.5, 1.5),
-            ["SUB-TIN10-KT05-00102"] = (1.0, 2.0, 1.5, false, 0.0, 1.5, 1.5),
-            ["SUB-TIN10-KT05-00109"] = (1.0, 2.0, 1.5, false, 0.0, 1.5, 0.0),
-            // HS trung bình (00101=6.5, 00110=6.5)
-            ["SUB-TIN10-KT05-00101"] = (1.0, 2.0, 1.0, false, 2.0, 0.0, 0.0),
-            ["SUB-TIN10-KT05-00110"] = (1.0, 0.0, 1.0, false, 2.0, 1.5, 0.0),
-            // HS điểm thấp (00103=5.5, 00111=5.0, 00104=0.0): làm sai Q2, Q5, Q6 nhưng ĐÚNG Q4 (trừ 00104 bỏ trống Q3)
-            ["SUB-TIN10-KT05-00103"] = (1.0, 0.0, 0.5, false, 2.0, 0.0, 0.0),
-            ["SUB-TIN10-KT05-00111"] = (1.0, 0.0, 0.0, true,  2.0, 0.0, 0.0),
-            ["SUB-TIN10-KT05-00104"] = (1.0, 0.0, 0.0, true,  2.0, 0.0, 0.0)
+            ["SUB-TIN10-KT05-00107"] = (1.0, 2.0, 2.0, false, 1.0, 2.0, 1.5),
+            ["SUB-TIN10-KT05-00108"] = (1.0, 2.0, 2.0, false, 0.0, 2.0, 2.0),
+            ["SUB-TIN10-KT05-00102"] = (1.0, 2.0, 1.5, false, 0.0, 2.0, 1.5),
+            ["SUB-TIN10-KT05-00109"] = (1.0, 2.0, 1.5, false, 0.0, 1.5, 1.5),
+            ["SUB-TIN10-KT05-00101"] = (1.0, 2.0, 1.5, false, 1.0, 1.0, 0.0),
+            ["SUB-TIN10-KT05-00110"] = (1.0, 2.0, 0.5, false, 1.0, 2.0, 0.0),
+            ["SUB-TIN10-KT05-00103"] = (1.0, 0.0, 1.5, false, 1.0, 2.0, 0.0),
+            ["SUB-TIN10-KT05-00111"] = (1.0, 1.0, 0.0, true, 1.0, 2.0, 0.0),
+            ["SUB-TIN10-KT05-00104"] = (0.0, 0.0, 0.0, true, 0.0, 0.0, 0.0)
         };
 
         r = 2;
         foreach (var kv in itemScores)
         {
             var s = kv.Value;
-            WriteAnswer(wsBl, r++, kv.Key, "TIN10-Q01", "v1", "DE-A", 1, s.Q1, 1.0, false);
-            WriteAnswer(wsBl, r++, kv.Key, "TIN10-Q02", "v1", "DE-A", 2, s.Q2, 2.0, false);
-            WriteAnswer(wsBl, r++, kv.Key, "TIN10-Q03", "v1", "DE-A", 3, s.Q3, 2.0, s.Q3Blank);
-            WriteAnswer(wsBl, r++, kv.Key, "TIN10-Q04", "v1", "DE-A", 4, s.Q4, 2.0, false);
-            WriteAnswer(wsBl, r++, kv.Key, "TIN10-Q05", "v1", "DE-A", 5, s.Q5, 1.5, false);
-            WriteAnswer(wsBl, r++, kv.Key, "TIN10-Q06", "v1", "DE-A", 6, s.Q6, 1.5, false);
+            var version = kv.Key == "SUB-TIN10-KT05-00104" ? "DE-B" : "DE-A";
+            WriteAnswer(wsBl, r++, kv.Key, "TIN10-Q01", "v1", version, 1, s.Q1, 1.0, false);
+            WriteAnswer(wsBl, r++, kv.Key, "TIN10-Q02", "v1", version, 2, s.Q2, 2.0, false);
+            WriteAnswer(wsBl, r++, kv.Key, "TIN10-Q03", "v1", version, 3, s.Q3, 2.0, s.Q3Blank);
+            WriteAnswer(wsBl, r++, kv.Key, "TIN10-Q04", "v1", version, 4, s.Q4, 1.0, false);
+            WriteAnswer(wsBl, r++, kv.Key, "TIN10-Q05", "v1", version, 5, s.Q5, 2.0, false);
+            WriteAnswer(wsBl, r++, kv.Key, "TIN10-Q06", "v1", version, 6, s.Q6, 2.0, false);
         }
 
         foreach (var ws in wb.Worksheets)

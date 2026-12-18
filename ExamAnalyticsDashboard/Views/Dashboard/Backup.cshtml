@@ -1,0 +1,181 @@
+@model ExamAnalyticsDashboard.Models.BackupPageViewModel
+@{
+    ViewData["Title"] = "Sao lưu & Khôi phục dữ liệu";
+
+    string FormatBytes(long bytes)
+    {
+        if (bytes <= 0) return "0 B";
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{(bytes / 1024.0):0.0} KB";
+        return $"{(bytes / (1024.0 * 1024.0)):0.00} MB";
+    }
+
+    var dbFileName = string.IsNullOrWhiteSpace(Model.DatabasePath)
+        ? "analytics.db"
+        : System.IO.Path.GetFileName(Model.DatabasePath);
+    var isWarningMsg = !string.IsNullOrWhiteSpace(Model.BackupMessage)
+        && Model.BackupMessage.StartsWith("Không tìm thấy", StringComparison.OrdinalIgnoreCase);
+}
+
+<header class="ed-page-header">
+    <div class="ed-page-title-group">
+        <h1 class="ed-page-title">Sao lưu &amp; Khôi phục dữ liệu</h1>
+        <p class="ed-page-subtitle">
+            Quản lý các bản sao lưu cơ sở dữ liệu SQLite cục bộ. Toàn bộ dữ liệu được lưu an toàn ngay trên máy tính này.
+        </p>
+    </div>
+    <div class="ed-page-actions">
+        <form method="post" asp-action="CreateBackup">
+            @Html.AntiForgeryToken()
+            <button type="submit" class="ed-btn ed-btn-primary">
+                <svg class="ed-icon" aria-hidden="true"><use href="#database" /></svg>
+                <span>+ Tạo bản sao lưu ngay</span>
+            </button>
+        </form>
+    </div>
+</header>
+
+@if (!string.IsNullOrWhiteSpace(Model.BackupMessage))
+{
+    <div class="ed-alert @(isWarningMsg ? "is-amber" : "is-emerald")" role="status">
+        <svg class="ed-icon" aria-hidden="true">
+            <use href="@(isWarningMsg ? "#alert" : "#check")" />
+        </svg>
+        <div class="ed-alert-body">
+            <span>@Model.BackupMessage</span>
+        </div>
+    </div>
+}
+
+<section class="ed-kpi-grid-3" aria-label="Trạng thái cơ sở dữ liệu">
+    <article class="ed-stat-card">
+        <span class="ed-stat-icon is-primary" aria-hidden="true">
+            <svg class="ed-icon is-lg" aria-hidden="true"><use href="#database" /></svg>
+        </span>
+        <div class="ed-stat-body">
+            <h2 class="ed-kpi-label">Cơ sở dữ liệu hiện tại</h2>
+            <p class="ed-stat-title">@dbFileName</p>
+            <p class="ed-kpi-sub">@FormatBytes(Model.DatabaseSizeBytes) · SQLite cục bộ</p>
+        </div>
+    </article>
+
+    <article class="ed-stat-card">
+        <span class="ed-stat-icon is-emerald" aria-hidden="true">
+            <svg class="ed-icon is-lg" aria-hidden="true"><use href="#check" /></svg>
+        </span>
+        <div class="ed-stat-body">
+            <h2 class="ed-kpi-label">Bản sao lưu gần nhất</h2>
+            <p class="ed-stat-title">
+                @(Model.LastBackupAt.HasValue ? Model.LastBackupAt.Value.ToString("dd/MM/yyyy · HH:mm") : "Chưa có")
+            </p>
+            <p class="ed-kpi-sub">@Model.Backups.Count bản sao lưu đang lưu</p>
+        </div>
+    </article>
+
+    <article class="ed-stat-card">
+        <span class="ed-stat-icon" aria-hidden="true">
+            <svg class="ed-icon is-lg" aria-hidden="true"><use href="#shield" /></svg>
+        </span>
+        <div class="ed-stat-body">
+            <h2 class="ed-kpi-label">Bảo mật &amp; Ẩn danh</h2>
+            <p class="ed-stat-title">HMAC-SHA256</p>
+            <p class="ed-kpi-sub">Khóa cục bộ · Ngoại tuyến 100%</p>
+        </div>
+    </article>
+</section>
+
+<section class="ed-card" aria-label="Danh sách bản sao lưu cục bộ">
+    <header class="ed-card-header">
+        <h2 class="ed-card-title">Danh sách bản sao lưu cục bộ</h2>
+        <span class="ed-badge is-slate" title="@Model.BackupDirectory">
+            <svg class="ed-icon is-sm" aria-hidden="true"><use href="#folder" /></svg>
+            <span>@Model.BackupDirectory</span>
+        </span>
+    </header>
+
+    @if (Model.Backups.Any())
+    {
+        <div class="ed-table-wrap">
+            <table class="ed-table">
+                <thead>
+                    <tr>
+                        <th scope="col">Tên tệp sao lưu</th>
+                        <th scope="col">Thời gian tạo</th>
+                        <th scope="col" class="ed-num">Dung lượng</th>
+                        <th scope="col">Trạng thái</th>
+                        <th scope="col" class="ed-num">Thao tác</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @for (var i = 0; i < Model.Backups.Count; i++)
+                    {
+                        var bk = Model.Backups[i];
+                        var isLatest = i == 0;
+                        <tr>
+                            <td class="ed-code">@bk.FileName</td>
+                            <td class="ed-text-subtle ed-tabular">@bk.CreatedAt.ToString("dd/MM/yyyy · HH:mm")</td>
+                            <td class="ed-num ed-text-subtle">@FormatBytes(bk.SizeBytes)</td>
+                            <td>
+                                @if (isLatest)
+                                {
+                                    <span class="ed-badge is-emerald">
+                                        <span class="ed-badge-dot" aria-hidden="true"></span>
+                                        Mới nhất
+                                    </span>
+                                }
+                                else
+                                {
+                                    <span class="ed-badge is-slate">Hợp lệ</span>
+                                }
+                            </td>
+                            <td class="ed-num">
+                                <div class="ed-cell-actions">
+                                    <form method="post"
+                                          asp-action="RestoreBackup"
+                                          data-confirm="Khôi phục dữ liệu từ bản sao lưu '@bk.FileName'? Dữ liệu hiện tại sẽ bị ghi đè.">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="backupFileName" value="@bk.FileName" />
+                                        <button type="submit" class="ed-btn ed-btn-secondary ed-btn-sm">
+                                            <svg class="ed-icon is-sm" aria-hidden="true"><use href="#restore" /></svg>
+                                            <span>Khôi phục</span>
+                                        </button>
+                                    </form>
+                                    <a asp-action="DownloadBackup"
+                                       asp-route-backupFileName="@bk.FileName"
+                                       class="ed-btn ed-btn-secondary ed-btn-icon"
+                                       aria-label="Tải xuống @bk.FileName"
+                                       title="Tải xuống @bk.FileName">
+                                        <svg class="ed-icon is-sm" aria-hidden="true"><use href="#download" /></svg>
+                                    </a>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    else
+    {
+        <div class="ed-card-body">
+            <div class="ed-empty">
+                <span class="ed-empty-icon" aria-hidden="true">
+                    <svg class="ed-icon is-xl" aria-hidden="true"><use href="#database" /></svg>
+                </span>
+                <h3 class="ed-empty-title">Chưa có bản sao lưu nào</h3>
+                <p class="ed-empty-text">
+                    Nhấn <strong>+ Tạo bản sao lưu ngay</strong> ở góc trên để tạo bản sao lưu SQLite an toàn đầu tiên.
+                </p>
+            </div>
+        </div>
+    }
+</section>
+
+<div class="ed-alert is-amber" role="region" aria-label="Lưu ý khi khôi phục">
+    <svg class="ed-icon" aria-hidden="true"><use href="#alert" /></svg>
+    <div class="ed-alert-body">
+        <p>
+            <strong>Lưu ý khi khôi phục:</strong> Thao tác khôi phục sẽ ghi đè dữ liệu hiện tại bằng bản sao lưu đã chọn. Nên tạo một bản sao lưu mới trước khi thực hiện.
+        </p>
+    </div>
+</div>

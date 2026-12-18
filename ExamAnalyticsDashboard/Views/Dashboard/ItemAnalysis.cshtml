@@ -1,160 +1,239 @@
 @model ExamAnalyticsDashboard.Models.ItemAnalysisViewModel
+@using System.Globalization
 @{
-    ViewData["Title"] = "Phân tích câu hỏi (Độ khó & Độ phân biệt)";
+    ViewData["Title"] = "Phân tích câu hỏi";
 }
 
-<div class="d-flex justify-content-between align-items-center mb-3">
-    <div>
-        <h2 class="mb-1">Phân tích câu hỏi</h2>
-        <p class="text-muted mb-0">
+<header class="ed-page-header">
+    <div class="ed-page-title-group">
+        <h1 class="ed-page-title">Phân tích câu hỏi</h1>
+        <p class="ed-page-subtitle">
             Độ khó <em>p</em> (tỷ lệ đúng / điểm TB trên điểm tối đa) và Độ phân biệt <em>r</em> (Pearson giữa điểm câu và tổng điểm các câu còn lại cùng phiên bản đề).
         </p>
     </div>
-    <a asp-action="Index" asp-route-examCode="@Model.SelectedExamCode" asp-route-classCode="@Model.SelectedClassCode"
-       class="btn btn-outline-secondary">← Quay lại Phổ điểm</a>
-</div>
+    <div class="ed-page-actions">
+        <a asp-action="Index"
+           asp-route-examCode="@Model.SelectedExamCode"
+           asp-route-classCode="@Model.SelectedClassCode"
+           class="ed-btn ed-btn-secondary">
+            <svg class="ed-icon is-sm" aria-hidden="true"><use href="#arrow-left" /></svg>
+            <span>Quay lại Phổ điểm</span>
+        </a>
+    </div>
+</header>
 
-<form method="get" asp-action="ItemAnalysis" class="card card-body mb-4 shadow-sm border-0">
-    <div class="row g-3 align-items-end">
-        <div class="col-md-4">
-            <label for="examCode" class="form-label fw-semibold">Bài kiểm tra</label>
-            <select id="examCode" name="examCode" class="form-select"
-                    onchange="this.form.elements['classCode'].value=''; this.form.elements['examVersion'].value=''; this.form.submit()">
-                @foreach (var exam in Model.Exams)
-                {
-                    <option value="@exam.ExamCode" selected="@(exam.ExamCode == Model.SelectedExamCode)">
-                        @exam.ExamCode — @exam.ExamName
-                    </option>
-                }
-            </select>
-        </div>
-        <div class="col-md-3">
-            <label for="classCode" class="form-label fw-semibold">Lớp</label>
-            <select id="classCode" name="classCode" class="form-select" onchange="this.form.submit()">
-                <option value="" selected="@(Model.SelectedClassCode is null)">Tất cả các lớp</option>
-                @foreach (var cls in Model.Classes)
-                {
-                    <option value="@cls.ClassCode" selected="@(cls.ClassCode == Model.SelectedClassCode)">
-                        @cls.ClassName
-                    </option>
-                }
-            </select>
-        </div>
-        <div class="col-md-3">
-            <label for="examVersion" class="form-label fw-semibold">Phiên bản đề</label>
-            <select id="examVersion" name="examVersion" class="form-select" onchange="this.form.submit()">
-                <option value="" selected="@(Model.SelectedExamVersion is null)">Tất cả phiên bản</option>
-                @foreach (var ver in Model.ExamVersions)
-                {
-                    <option value="@ver" selected="@(ver == Model.SelectedExamVersion)">@ver</option>
-                }
-            </select>
-        </div>
-        <div class="col-md-2">
-            <button type="submit" class="btn btn-primary w-100">Phân tích</button>
-        </div>
+<form method="get" asp-action="ItemAnalysis" class="ed-filter-bar" aria-label="Bộ lọc phân tích câu hỏi">
+    <div class="ed-field is-wide">
+        <label for="examCode" class="ed-label">Bài kiểm tra</label>
+        <select id="examCode" name="examCode" class="ed-select"
+                onchange="this.form.elements['classCode'].value=''; this.form.elements['examVersion'].value=''; this.form.submit()">
+            @foreach (var exam in Model.Exams)
+            {
+                <option value="@exam.ExamCode" selected="@(exam.ExamCode == Model.SelectedExamCode)">
+                    @exam.ExamCode — @exam.ExamName
+                </option>
+            }
+        </select>
+    </div>
+    <div class="ed-field">
+        <label for="classCode" class="ed-label">Lớp</label>
+        <select id="classCode" name="classCode" class="ed-select" onchange="this.form.submit()">
+            <option value="" selected="@(Model.SelectedClassCode is null)">Tất cả các lớp</option>
+            @foreach (var cls in Model.Classes)
+            {
+                <option value="@cls.ClassCode" selected="@(cls.ClassCode == Model.SelectedClassCode)">
+                    @cls.ClassName
+                </option>
+            }
+        </select>
+    </div>
+    <div class="ed-field is-compact">
+        <label for="examVersion" class="ed-label">Phiên bản đề</label>
+        <select id="examVersion" name="examVersion" class="ed-select" onchange="this.form.submit()">
+            <option value="" selected="@(Model.SelectedExamVersion is null)">Tất cả phiên bản</option>
+            @foreach (var ver in Model.ExamVersions)
+            {
+                <option value="@ver" selected="@(ver == Model.SelectedExamVersion)">@ver</option>
+            }
+        </select>
+    </div>
+    <div class="ed-field-action">
+        <button type="submit" class="ed-btn ed-btn-primary">Phân tích</button>
     </div>
 </form>
 
 @if (Model.DataLimitations.Any())
 {
-    <div class="alert alert-info border-0 shadow-sm">
-        <div class="fw-semibold mb-1">ℹ️ Lưu ý dữ liệu nguồn:</div>
-        <ul class="mb-0 small">
-            @foreach (var note in Model.DataLimitations)
-            {
-                <li>@note</li>
-            }
-        </ul>
+    <div class="ed-alert is-info" role="region" aria-label="Lưu ý dữ liệu nguồn">
+        <svg class="ed-icon" aria-hidden="true"><use href="#info" /></svg>
+        <div class="ed-alert-body">
+            <div><strong>Lưu ý dữ liệu nguồn:</strong></div>
+            <ul style="padding-left: 18px; display: flex; flex-direction: column; gap: 4px;">
+                @foreach (var note in Model.DataLimitations)
+                {
+                    <li>@note</li>
+                }
+            </ul>
+        </div>
     </div>
 }
 
 @if (Model.Questions.Any())
 {
     var negCount = Model.Questions.Count(q => q.IsNegativeDiscrimination);
-    @if (negCount > 0)
+    if (negCount > 0)
     {
-        <div class="alert alert-danger border-0 shadow-sm">
-            <strong>⚠️ Cần rà soát (@negCount câu có độ phân biệt âm, r &lt; 0):</strong>
-            Học sinh điểm tổng cao lại làm sai nhiều hơn học sinh điểm tổng thấp — cần kiểm tra lại đáp án chuẩn hoặc cách diễn đạt đề.
+        <div class="ed-alert is-rose" role="region" aria-label="Cảnh báo câu hỏi cần rà soát">
+            <svg class="ed-icon" aria-hidden="true"><use href="#alert" /></svg>
+            <div class="ed-alert-body">
+                <p>
+                    <strong>Cần rà soát (@negCount câu có độ phân biệt âm, r &lt; 0):</strong>
+                    Học sinh điểm tổng cao lại làm sai nhiều hơn học sinh điểm tổng thấp — cần kiểm tra lại đáp án chuẩn hoặc cách diễn đạt đề.
+                </p>
+            </div>
         </div>
     }
 
-    <div class="card shadow-sm border-0">
-        <div class="card-header bg-white fw-semibold d-flex justify-content-between">
-            <span>Kết quả phân tích @Model.Questions.Count câu hỏi</span>
-            <span class="small text-muted">p càng cao → câu càng dễ · r &lt; 0 → gắn cờ đỏ rà soát</span>
-        </div>
-        <div class="card-body p-0">
-            <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0">
-                    <thead class="table-light">
-                        <tr>
-                            <th class="ps-3">Mã câu (PB)</th>
-                            <th>PB Đề</th>
-                            <th>Loại chấm</th>
-                            <th class="text-end">Điểm tối đa</th>
-                            <th class="text-end">Lượt tính (n)</th>
-                            <th class="text-end">Bỏ trống</th>
-                            <th class="text-end">Độ khó (p)</th>
-                            <th>Độ phân biệt (Pearson r)</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var q in Model.Questions)
-                        {
-                            var rowClass = q.IsNegativeDiscrimination ? "table-danger" : "";
-                            var diffBadge = q.DifficultyLabel == "Dễ" ? "bg-success"
-                                          : q.DifficultyLabel == "Trung bình" ? "bg-primary"
-                                          : "bg-warning text-dark";
-                            <tr class="@rowClass">
-                                <td class="ps-3">
-                                    <code class="fw-semibold">@q.QuestionCode</code>
-                                    <span class="text-muted small">(@q.QuestionVersion)</span>
-                                </td>
-                                <td><span class="badge bg-light text-dark border">@q.ExamVersionCode</span></td>
-                                <td class="small">@(q.IsBinary ? "Nhị phân" : "Điểm từng phần")</td>
-                                <td class="text-end">@q.MaxScore.ToString("0.##")</td>
-                                <td class="text-end fw-semibold">@q.AttemptCount</td>
-                                <td class="text-end">@q.BlankCount</td>
-                                <td class="text-end">
-                                    <strong>@(q.DifficultyIndex?.ToString("0.00") ?? "-")</strong>
-                                    <span class="badge @diffBadge ms-1">@q.DifficultyLabel</span>
-                                </td>
-                                <td>
-                                    @if (q.PearsonR.HasValue)
+    <section class="ed-card" aria-label="Bảng kết quả phân tích câu hỏi">
+        <header class="ed-card-header">
+            <h2 class="ed-card-title">Kết quả phân tích @Model.Questions.Count câu hỏi</h2>
+            <p class="ed-card-meta">p càng cao → câu càng dễ · r &lt; 0 → gắn cờ đỏ rà soát</p>
+        </header>
+        <div class="ed-table-wrap">
+            <table class="ed-table">
+                <thead>
+                    <tr>
+                        <th scope="col">Mã câu (PB)</th>
+                        <th scope="col">PB Đề</th>
+                        <th scope="col">Loại chấm</th>
+                        <th scope="col" class="ed-num">Điểm tối đa</th>
+                        <th scope="col" class="ed-num">Lượt (n) / Trống</th>
+                        <th scope="col">Độ khó (p)</th>
+                        <th scope="col">Mức độ</th>
+                        <th scope="col" class="ed-num">Độ phân biệt (r)</th>
+                        <th scope="col">Đánh giá</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var q in Model.Questions)
+                    {
+                        var rowClass = q.IsNegativeDiscrimination ? "is-danger" : "";
+                        var diffBadge = q.DifficultyLabel == "Dễ" ? "is-emerald"
+                                      : q.DifficultyLabel == "Trung bình" ? "is-primary"
+                                      : "is-amber";
+                        var diffPct = q.DifficultyIndex.HasValue
+                            ? Math.Clamp(q.DifficultyIndex.Value * 100.0, 0.0, 100.0)
+                            : 0.0;
+                        var fillClass = q.IsNegativeDiscrimination ? "is-rose" : "";
+                        <tr class="@rowClass">
+                            <td>
+                                <span class="ed-code">@q.QuestionCode</span>
+                                <span class="ed-text-muted">(@q.QuestionVersion)</span>
+                            </td>
+                            <td>
+                                <span class="ed-badge is-slate">@q.ExamVersionCode</span>
+                            </td>
+                            <td class="ed-text-subtle">@(q.IsBinary ? "Nhị phân" : "Điểm từng phần")</td>
+                            <td class="ed-num">@q.MaxScore.ToString("0.##")</td>
+                            <td class="ed-num">
+                                <strong>@q.AttemptCount</strong>
+                                <span class="ed-text-muted">/ @q.BlankCount</span>
+                            </td>
+                            <td>
+                                @if (q.DifficultyIndex.HasValue)
+                                {
+                                    <div class="ed-progress-cell">
+                                        <div class="ed-progress" aria-hidden="true">
+                                            <div class="ed-progress-fill @fillClass"
+                                                 style="width: @diffPct.ToString("0.#", CultureInfo.InvariantCulture)%;"></div>
+                                        </div>
+                                        <span class="ed-tabular">@q.DifficultyIndex.Value.ToString("0.00")</span>
+                                    </div>
+                                }
+                                else
+                                {
+                                    <span class="ed-text-muted">-</span>
+                                }
+                            </td>
+                            <td>
+                                @if (!string.IsNullOrWhiteSpace(q.DifficultyLabel))
+                                {
+                                    <span class="ed-badge @diffBadge">@q.DifficultyLabel</span>
+                                }
+                                else
+                                {
+                                    <span class="ed-text-muted">-</span>
+                                }
+                            </td>
+                            <td class="ed-num">
+                                @if (q.PearsonR.HasValue)
+                                {
+                                    <strong class="@(q.IsNegativeDiscrimination ? "ed-text-rose" : "")">
+                                        @q.PearsonR.Value.ToString("0.00")
+                                    </strong>
+                                    <span class="ed-text-muted">(n=@q.PearsonN)</span>
+                                }
+                                else
+                                {
+                                    <span class="ed-text-muted">@(q.PearsonUnavailableReason ?? "-")</span>
+                                }
+                            </td>
+                            <td>
+                                @if (q.PearsonR.HasValue)
+                                {
+                                    if (q.IsNegativeDiscrimination)
                                     {
-                                        <span class="fw-bold @(q.IsNegativeDiscrimination ? "text-danger" : "text-dark")">
-                                            r = @q.PearsonR.Value.ToString("0.00")
+                                        <span class="ed-badge is-rose">
+                                            <span class="ed-badge-dot" aria-hidden="true"></span>
+                                            Cần rà soát
                                         </span>
-                                        <span class="text-muted small ms-1">(n = @q.PearsonN)</span>
-                                        @if (q.IsNegativeDiscrimination)
-                                        {
-                                            <span class="badge bg-danger ms-2">Cần rà soát (r &lt; 0)</span>
-                                        }
-                                        else if (q.PearsonR.Value >= 0.30)
-                                        {
-                                            <span class="badge bg-success ms-2">Phân biệt tốt</span>
-                                        }
-                                        else
-                                        {
-                                            <span class="badge bg-secondary ms-2">Phân biệt thấp</span>
-                                        }
+                                    }
+                                    else if (q.PearsonR.Value >= 0.30)
+                                    {
+                                        <span class="ed-badge is-emerald">
+                                            <span class="ed-badge-dot" aria-hidden="true"></span>
+                                            Phân biệt tốt
+                                        </span>
                                     }
                                     else
                                     {
-                                        <span class="text-muted small">@q.PearsonUnavailableReason</span>
+                                        <span class="ed-badge is-slate">Phân biệt thấp</span>
                                     }
-                                </td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
+                                }
+                                else
+                                {
+                                    <span class="ed-badge is-slate">Không xác định (n=@q.PearsonN)</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
         </div>
-    </div>
+    </section>
 }
 else if (!string.IsNullOrWhiteSpace(Model.FilterMessage))
 {
-    <div class="alert alert-warning">@Model.FilterMessage</div>
+    <div class="ed-alert is-amber" role="status">
+        <svg class="ed-icon" aria-hidden="true"><use href="#alert" /></svg>
+        <div class="ed-alert-body">
+            <span>@Model.FilterMessage</span>
+        </div>
+    </div>
+}
+else
+{
+    <section class="ed-empty" aria-label="Chưa có dữ liệu phân tích câu hỏi">
+        <span class="ed-empty-icon" aria-hidden="true">
+            <svg class="ed-icon is-xl" aria-hidden="true"><use href="#quiz" /></svg>
+        </span>
+        <h2 class="ed-empty-title">Chưa có dữ liệu chi tiết câu trả lời</h2>
+        <p class="ed-empty-text">
+            Hãy nạp file Excel có sheet <code>BaiLam</code> ở mục Nhập Excel để xem độ khó (p) và độ phân biệt (Pearson r) của từng câu hỏi.
+        </p>
+        <a asp-action="Import" class="ed-btn ed-btn-primary">
+            <svg class="ed-icon" aria-hidden="true"><use href="#upload" /></svg>
+            <span>Đi tới trang Nhập Excel (.xlsx)</span>
+        </a>
+    </section>
 }

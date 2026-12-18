@@ -1,0 +1,289 @@
+@model ExamAnalyticsDashboard.Models.LockSettingsViewModel
+@{
+    ViewData["Title"] = "Khóa ứng dụng";
+    var displayName = string.IsNullOrWhiteSpace(Model.DisplayName) ? "Giáo viên" : Model.DisplayName.Trim();
+    var updatedText = Model.UpdatedAtUtc.HasValue
+        ? Model.UpdatedAtUtc.Value.ToLocalTime().ToString("dd/MM/yyyy · HH:mm")
+        : "Chưa cập nhật";
+}
+
+<header class="ed-page-header">
+    <div class="ed-page-title-group">
+        <h1 class="ed-page-title">Khóa ứng dụng</h1>
+        <p class="ed-page-subtitle">
+            Bảo vệ dữ liệu điểm thi trên máy tính này bằng mã khóa cục bộ mỗi khi mở EduLens.
+        </p>
+    </div>
+    @if (Model.IsEnabled)
+    {
+        <div class="ed-page-actions">
+            <form method="post" asp-controller="Lock" asp-action="LockNow">
+                @Html.AntiForgeryToken()
+                <button type="submit" class="ed-btn ed-btn-primary">
+                    <svg class="ed-icon" aria-hidden="true"><use href="#lock" /></svg>
+                    <span>Khóa màn hình ngay</span>
+                </button>
+            </form>
+        </div>
+    }
+</header>
+
+@if (!string.IsNullOrWhiteSpace(Model.SuccessMessage))
+{
+    <div class="ed-alert is-emerald" role="status">
+        <svg class="ed-icon" aria-hidden="true"><use href="#check" /></svg>
+        <div class="ed-alert-body">
+            <span>@Model.SuccessMessage</span>
+        </div>
+    </div>
+}
+
+@if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+{
+    <div class="ed-alert is-rose" role="alert">
+        <svg class="ed-icon" aria-hidden="true"><use href="#alert" /></svg>
+        <div class="ed-alert-body">
+            <span>@Model.ErrorMessage</span>
+        </div>
+    </div>
+}
+
+<section class="ed-kpi-grid-3" aria-label="Trạng thái khóa ứng dụng">
+    <article class="ed-stat-card">
+        <span class="ed-stat-icon @(Model.IsEnabled ? "is-emerald" : "")" aria-hidden="true">
+            <svg class="ed-icon is-lg" aria-hidden="true">
+                <use href="@(Model.IsEnabled ? "#lock" : "#unlock")" />
+            </svg>
+        </span>
+        <div class="ed-stat-body">
+            <h2 class="ed-kpi-label">Trạng thái khóa</h2>
+            <div class="ed-row">
+                @if (Model.IsEnabled)
+                {
+                    <span class="ed-badge is-emerald">
+                        <span class="ed-badge-dot" aria-hidden="true"></span>
+                        Đang bật
+                    </span>
+                }
+                else
+                {
+                    <span class="ed-badge is-slate">
+                        <span class="ed-badge-dot" aria-hidden="true"></span>
+                        Đang tắt
+                    </span>
+                }
+            </div>
+            <p class="ed-kpi-sub">
+                @(Model.IsEnabled ? "Yêu cầu mã khóa khi mở ứng dụng" : "Ứng dụng mở trực tiếp không cần mã khóa")
+            </p>
+        </div>
+    </article>
+
+    <article class="ed-stat-card">
+        <span class="ed-stat-icon is-primary" aria-hidden="true">
+            <svg class="ed-icon is-lg" aria-hidden="true"><use href="#user" /></svg>
+        </span>
+        <div class="ed-stat-body">
+            <h2 class="ed-kpi-label">Tên hiển thị</h2>
+            <p class="ed-stat-title">@displayName</p>
+            <p class="ed-kpi-sub">Cập nhật: @updatedText</p>
+        </div>
+    </article>
+
+    <article class="ed-stat-card">
+        <span class="ed-stat-icon" aria-hidden="true">
+            <svg class="ed-icon is-lg" aria-hidden="true"><use href="#shield" /></svg>
+        </span>
+        <div class="ed-stat-body">
+            <h2 class="ed-kpi-label">Mã hóa cục bộ</h2>
+            <p class="ed-stat-title">PBKDF2-SHA256</p>
+            <p class="ed-kpi-sub">Không lưu mã gốc · Ngoại tuyến 100%</p>
+        </div>
+    </article>
+</section>
+
+<div class="ed-grid-2">
+    <section class="ed-card" aria-label="Thông tin màn hình khóa">
+        <header class="ed-card-header">
+            <h2 class="ed-card-title">Thông tin màn hình khóa</h2>
+            <span class="ed-card-meta">Hiển thị dưới ảnh đại diện</span>
+        </header>
+        <div class="ed-card-body">
+            <form method="post" asp-controller="Lock" asp-action="UpdateSettings" class="ed-stack">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="actionType" value="profile" />
+
+                <div class="ed-field">
+                    <label for="settings-display-name" class="ed-label">Tên hiển thị trên màn hình khóa</label>
+                    <input id="settings-display-name"
+                           type="text"
+                           name="displayName"
+                           class="ed-input"
+                           value="@displayName"
+                           placeholder="Giáo viên"
+                           maxlength="60"
+                           required />
+                </div>
+
+                <div class="ed-row">
+                    <button type="submit" class="ed-btn ed-btn-secondary">
+                        <svg class="ed-icon is-sm" aria-hidden="true"><use href="#user" /></svg>
+                        <span>Lưu tên hiển thị</span>
+                    </button>
+                </div>
+            </form>
+
+            @if (!string.IsNullOrWhiteSpace(Model.ConfigFilePath))
+            {
+                <div class="ed-kv-list">
+                    <div class="ed-kv-row">
+                        <span class="ed-kv-label">Tệp cấu hình khóa</span>
+                        <span class="ed-kv-value ed-lock-path" title="@Model.ConfigFilePath">@Model.ConfigFilePath</span>
+                    </div>
+                </div>
+            }
+        </div>
+    </section>
+
+    @if (!Model.IsEnabled)
+    {
+        <section class="ed-card" aria-label="Bật khóa ứng dụng">
+            <header class="ed-card-header">
+                <h2 class="ed-card-title">Bật khóa ứng dụng</h2>
+                <span class="ed-badge is-slate">Chưa kích hoạt</span>
+            </header>
+            <div class="ed-card-body">
+                <form method="post" asp-controller="Lock" asp-action="UpdateSettings" class="ed-stack">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="actionType" value="enable" />
+                    <input type="hidden" name="displayName" value="@displayName" />
+
+                    <div class="ed-field">
+                        <label for="enable-new-passcode" class="ed-label">Mã khóa mới (tối thiểu 4 ký tự)</label>
+                        <input id="enable-new-passcode"
+                               type="password"
+                               name="newPasscode"
+                               class="ed-input"
+                               placeholder="Nhập mã khóa mới"
+                               minlength="4"
+                               required
+                               autocomplete="new-password" />
+                    </div>
+
+                    <div class="ed-field">
+                        <label for="enable-confirm-passcode" class="ed-label">Xác nhận mã khóa mới</label>
+                        <input id="enable-confirm-passcode"
+                               type="password"
+                               name="confirmPasscode"
+                               class="ed-input"
+                               placeholder="Nhập lại mã khóa mới"
+                               minlength="4"
+                               required
+                               autocomplete="new-password" />
+                    </div>
+
+                    <div class="ed-row">
+                        <button type="submit" class="ed-btn ed-btn-primary">
+                            <svg class="ed-icon is-sm" aria-hidden="true"><use href="#lock" /></svg>
+                            <span>Bật khóa ứng dụng</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </section>
+    }
+    else
+    {
+        <section class="ed-card" aria-label="Đổi mã khóa">
+            <header class="ed-card-header">
+                <h2 class="ed-card-title">Đổi mã khóa</h2>
+                <span class="ed-badge is-emerald">Đang bảo vệ</span>
+            </header>
+            <div class="ed-card-body">
+                <form method="post" asp-controller="Lock" asp-action="UpdateSettings" class="ed-stack">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="actionType" value="change" />
+
+                    <div class="ed-field">
+                        <label for="change-current-passcode" class="ed-label">Mã khóa hiện tại</label>
+                        <input id="change-current-passcode"
+                               type="password"
+                               name="currentPasscode"
+                               class="ed-input"
+                               placeholder="Nhập mã khóa hiện tại"
+                               required
+                               autocomplete="current-password" />
+                    </div>
+
+                    <div class="ed-field">
+                        <label for="change-new-passcode" class="ed-label">Mã khóa mới (tối thiểu 4 ký tự)</label>
+                        <input id="change-new-passcode"
+                               type="password"
+                               name="newPasscode"
+                               class="ed-input"
+                               placeholder="Nhập mã khóa mới"
+                               minlength="4"
+                               required
+                               autocomplete="new-password" />
+                    </div>
+
+                    <div class="ed-field">
+                        <label for="change-confirm-passcode" class="ed-label">Xác nhận mã khóa mới</label>
+                        <input id="change-confirm-passcode"
+                               type="password"
+                               name="confirmPasscode"
+                               class="ed-input"
+                               placeholder="Nhập lại mã khóa mới"
+                               minlength="4"
+                               required
+                               autocomplete="new-password" />
+                    </div>
+
+                    <div class="ed-row">
+                        <button type="submit" class="ed-btn ed-btn-primary">
+                            <svg class="ed-icon is-sm" aria-hidden="true"><use href="#key" /></svg>
+                            <span>Cập nhật mã khóa</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </section>
+    }
+</div>
+
+@if (Model.IsEnabled)
+{
+    <section class="ed-card" aria-label="Tắt khóa ứng dụng">
+        <header class="ed-card-header">
+            <h2 class="ed-card-title">Tắt khóa ứng dụng</h2>
+            <span class="ed-card-meta">Yêu cầu nhập mã khóa hiện tại để xác nhận</span>
+        </header>
+        <div class="ed-card-body">
+            <p class="ed-text-subtle">
+                Khi tắt khóa, EduLens sẽ mở trực tiếp vào bảng điều khiển mà không yêu cầu nhập mã khóa. Bạn có thể bật lại bất cứ lúc nào.
+            </p>
+            <form method="post" asp-controller="Lock" asp-action="UpdateSettings" class="ed-lock-disable-form">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="actionType" value="disable" />
+
+                <div class="ed-field">
+                    <label for="disable-current-passcode" class="ed-label">Mã khóa hiện tại</label>
+                    <input id="disable-current-passcode"
+                           type="password"
+                           name="currentPasscode"
+                           class="ed-input"
+                           placeholder="Nhập mã khóa hiện tại để tắt khóa"
+                           required
+                           autocomplete="current-password" />
+                </div>
+
+                <div class="ed-field-action">
+                    <button type="submit" class="ed-btn ed-btn-danger">
+                        <svg class="ed-icon is-sm" aria-hidden="true"><use href="#unlock" /></svg>
+                        <span>Tắt khóa ứng dụng</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </section>
+}
