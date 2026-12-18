@@ -85,7 +85,6 @@ public class Program
                 path.StartsWithSegments("/css", StringComparison.OrdinalIgnoreCase) ||
                 path.StartsWithSegments("/js", StringComparison.OrdinalIgnoreCase) ||
                 path.StartsWithSegments("/lib", StringComparison.OrdinalIgnoreCase) ||
-                path.Equals("/mark.svg", StringComparison.OrdinalIgnoreCase) ||
                 path.Equals("/app-icon.png", StringComparison.OrdinalIgnoreCase) ||
                 path.Equals("/favicon.ico", StringComparison.OrdinalIgnoreCase);
 
