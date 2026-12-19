@@ -3,8 +3,8 @@ setlocal
 title EduLens - Windows Demo
 set "DemoMode=true"
 set "ASPNETCORE_URLS="
-if exist "%~dp0output\EduLens_Demo\EduLens.exe" (
-    cd /d "%~dp0output\EduLens_Demo" || exit /b 1
+if exist "%~dp0output\EduLens_Portable_Win64\EduLens.exe" (
+    cd /d "%~dp0output\EduLens_Portable_Win64" || exit /b 1
     start "" "EduLens.exe"
     exit /b
 )

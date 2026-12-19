@@ -202,6 +202,110 @@
         </div>
     </details>
 
+    @if (Model.StudentRows.Any())
+    {
+        <section class="ed-card" aria-label="Tra cứu kết quả học sinh">
+            <header class="ed-card-header" style="flex-wrap: wrap; gap: 10px;">
+                <div class="ed-stack" style="gap: 2px;">
+                    <h2 class="ed-card-title">Tra cứu học sinh theo kết quả</h2>
+                    <p class="ed-card-subtitle" style="font-size: 0.84rem; color: var(--ed-text-muted); margin: 0;">
+                        Đối chiếu <strong>STT + Lớp (@Model.SelectedClassCode)</strong> với tab <code>DanhSachLop</code> trên Google Sheets để biết tên thật mà vẫn bảo mật dữ liệu.
+                    </p>
+                </div>
+                <span id="studentCountBadge" class="ed-badge is-slate">0 / @Model.StudentRows.Count học sinh</span>
+            </header>
+
+            <div class="ed-card-body" style="gap: 14px;">
+                <div class="ed-filter-bar" style="padding: 0; background: transparent; border: 0; box-shadow: none; gap: 10px; flex-wrap: wrap;">
+                    <div class="ed-field" style="min-width: 240px;">
+                        <label for="studentFilter" class="ed-label">Lọc học sinh</label>
+                        <select id="studentFilter" class="ed-select">
+                            <option value="attention" selected>Cần chú ý (Điểm &lt; 5 · Bị khóa · Chưa nộp)</option>
+                            <option value="lt5">Điểm dưới trung bình (&lt; 5,0)</option>
+                            <option value="lt35">Điểm yếu (&lt; 3,5)</option>
+                            <option value="locked">Bị khóa / Không hợp lệ</option>
+                            <option value="notsub">Chưa nộp bài</option>
+                            <option value="all">Tất cả học sinh trong lớp (@Model.StudentRows.Count)</option>
+                        </select>
+                    </div>
+                    <div class="ed-field" style="min-width: 230px;">
+                        <label for="studentSort" class="ed-label">Sắp xếp theo</label>
+                        <select id="studentSort" class="ed-select">
+                            <option value="score_asc" selected>Điểm thấp → cao</option>
+                            <option value="score_desc">Điểm cao → thấp</option>
+                            <option value="order_asc">STT trong lớp (tăng dần)</option>
+                            <option value="status_priority">Ưu tiên Bị khóa / Chưa nộp lên đầu</option>
+                        </select>
+                    </div>
+                    <div class="ed-field" style="min-width: 190px; flex: 1 1 190px;">
+                        <label for="studentSearch" class="ed-label">Tìm nhanh (STT / Mã HS)</label>
+                        <input id="studentSearch" type="search" class="ed-select" placeholder="VD: 03 hoặc HS-..." autocomplete="off" />
+                    </div>
+                </div>
+
+                <div class="ed-table-wrap" role="region" aria-label="Bảng kết quả học sinh" tabindex="0">
+                    <table class="ed-table" id="studentLookupTable">
+                        <thead>
+                            <tr>
+                                <th scope="col" class="ed-num" style="width: 68px;">STT</th>
+                                <th scope="col">Mã HS (ẩn danh)</th>
+                                <th scope="col" class="ed-num">Điểm (/10)</th>
+                                <th scope="col" class="ed-num">Số câu đúng</th>
+                                <th scope="col">Trạng thái</th>
+                                <th scope="col">Ghi chú</th>
+                            </tr>
+                        </thead>
+                        <tbody id="studentLookupBody">
+                            @foreach (var stu in Model.StudentRows)
+                            {
+                                var isLow = stu.Status == "VALID" && stu.Score10.HasValue && stu.Score10.Value < 5.0;
+                                var badgeClass = stu.Status == "LOCKED" ? "is-rose"
+                                               : stu.Status == "INVALID" ? "is-slate"
+                                               : stu.Status == "NOT_SUBMITTED" ? "is-amber"
+                                               : stu.Status == "UNKNOWN" ? "is-amber"
+                                               : isLow ? "is-rose"
+                                               : "is-emerald";
+                                var scoreAttr = stu.Score10.HasValue
+                                    ? stu.Score10.Value.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)
+                                    : "";
+                                <tr data-order="@(stu.StudentOrder?.ToString() ?? "999999")"
+                                    data-code="@stu.StudentPseudoId"
+                                    data-score="@scoreAttr"
+                                    data-status="@stu.Status">
+                                    <td class="ed-num"><strong>@(stu.StudentOrder?.ToString() ?? "-")</strong></td>
+                                    <td class="ed-code">@stu.StudentPseudoId</td>
+                                    <td class="ed-num">
+                                        @if (stu.Score10.HasValue)
+                                        {
+                                            <strong style="color: @(isLow || stu.Status == "LOCKED" ? "var(--ed-rose)" : "inherit");">@stu.Score10.Value.ToString("0.00")</strong>
+                                        }
+                                        else
+                                        {
+                                            <span class="ed-text-muted">—</span>
+                                        }
+                                    </td>
+                                    <td class="ed-num ed-text-muted">
+                                        @(stu.CorrectCount.HasValue && stu.TotalQuestions.HasValue ? $"{stu.CorrectCount}/{stu.TotalQuestions}" : "—")
+                                    </td>
+                                    <td>
+                                        <span class="ed-badge @badgeClass">
+                                            <span class="ed-badge-dot" aria-hidden="true"></span>
+                                            @stu.StatusLabel
+                                        </span>
+                                    </td>
+                                    <td class="ed-text-subtle">@(string.IsNullOrWhiteSpace(stu.Note) ? "—" : stu.Note)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <p id="studentEmptyHint" class="ed-text-muted" style="margin: 0; font-size: 0.9rem;" hidden>
+                    Không có học sinh nào khớp bộ lọc hiện tại. Hãy chọn <strong>Tất cả học sinh trong lớp</strong> để xem toàn bộ danh sách.
+                </p>
+            </div>
+        </section>
+    }
+
     @if (Model.NonValidSubmissions.Any())
     {
         <details class="ed-details" open>
@@ -385,6 +489,117 @@ else
                 },
                 plugins: [barValueLabelsPlugin]
             });
+        })();
+
+        (() => {
+            const tbody = document.getElementById('studentLookupBody');
+            const filterEl = document.getElementById('studentFilter');
+            const sortEl = document.getElementById('studentSort');
+            const searchEl = document.getElementById('studentSearch');
+            const badgeEl = document.getElementById('studentCountBadge');
+            const emptyHint = document.getElementById('studentEmptyHint');
+            if (!tbody || !filterEl || !sortEl) return;
+
+            const allRows = Array.from(tbody.querySelectorAll('tr'));
+            const totalCount = allRows.length;
+
+            const statusRank = (st) => {
+                if (st === 'LOCKED' || st === 'INVALID') return 0;
+                if (st === 'NOT_SUBMITTED') return 1;
+                if (st === 'UNKNOWN') return 2;
+                return 3;
+            };
+
+            const parseScore = (row) => {
+                const raw = row.dataset.score;
+                return raw === '' || raw === undefined ? null : Number(raw);
+            };
+
+            const parseOrder = (row) => Number(row.dataset.order || '999999');
+
+            const matchesFilter = (row, mode, query) => {
+                const st = row.dataset.status || '';
+                const sc = parseScore(row);
+                let ok = true;
+                if (mode === 'attention') {
+                    ok = (st === 'VALID' && sc !== null && sc < 5.0) || st !== 'VALID';
+                } else if (mode === 'lt5') {
+                    ok = st === 'VALID' && sc !== null && sc < 5.0;
+                } else if (mode === 'lt35') {
+                    ok = st === 'VALID' && sc !== null && sc < 3.5;
+                } else if (mode === 'locked') {
+                    ok = st === 'LOCKED' || st === 'INVALID' || st === 'UNKNOWN';
+                } else if (mode === 'notsub') {
+                    ok = st === 'NOT_SUBMITTED';
+                }
+                if (!ok) return false;
+                if (!query) return true;
+                const ord = (row.dataset.order || '').toLowerCase();
+                const code = (row.dataset.code || '').toLowerCase();
+                return ord.includes(query) || code.includes(query);
+            };
+
+            const compareRows = (a, b, sortMode) => {
+                const sa = parseScore(a);
+                const sb = parseScore(b);
+                const oa = parseOrder(a);
+                const ob = parseOrder(b);
+                const ra = statusRank(a.dataset.status || '');
+                const rb = statusRank(b.dataset.status || '');
+
+                if (sortMode === 'score_asc') {
+                    const va = sa === null ? 999 : sa;
+                    const vb = sb === null ? 999 : sb;
+                    if (va !== vb) return va - vb;
+                    return oa - ob;
+                }
+                if (sortMode === 'score_desc') {
+                    const va = sa === null ? -1 : sa;
+                    const vb = sb === null ? -1 : sb;
+                    if (va !== vb) return vb - va;
+                    return oa - ob;
+                }
+                if (sortMode === 'order_asc') {
+                    if (oa !== ob) return oa - ob;
+                    return (a.dataset.code || '').localeCompare(b.dataset.code || '');
+                }
+                if (sortMode === 'status_priority') {
+                    if (ra !== rb) return ra - rb;
+                    const va = sa === null ? 999 : sa;
+                    const vb = sb === null ? 999 : sb;
+                    if (va !== vb) return va - vb;
+                    return oa - ob;
+                }
+                return 0;
+            };
+
+            const render = () => {
+                const mode = filterEl.value;
+                const sortMode = sortEl.value;
+                const query = (searchEl?.value || '').trim().toLowerCase();
+
+                const visible = allRows.filter(r => matchesFilter(r, mode, query));
+                visible.sort((a, b) => compareRows(a, b, sortMode));
+
+                const hiddenSet = new Set(allRows);
+                visible.forEach(r => {
+                    r.hidden = false;
+                    hiddenSet.delete(r);
+                    tbody.appendChild(r);
+                });
+                hiddenSet.forEach(r => {
+                    r.hidden = true;
+                    tbody.appendChild(r);
+                });
+
+                if (badgeEl) badgeEl.textContent = `${visible.length} / ${totalCount} học sinh`;
+                if (emptyHint) emptyHint.hidden = visible.length > 0;
+            };
+
+            filterEl.addEventListener('change', render);
+            sortEl.addEventListener('change', render);
+            if (searchEl) searchEl.addEventListener('input', render);
+            render();
         })();
     </script>
 }

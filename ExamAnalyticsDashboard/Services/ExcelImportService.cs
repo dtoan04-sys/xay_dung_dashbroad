@@ -35,7 +35,7 @@ public class ExcelImportService
         _pseudonymizer = pseudonymizer;
     }
 
-    public async Task<ExcelImportResult> ImportWorkbookAsync(Stream excelStream, string fileName)
+    public async Task<ExcelImportResult> ImportWorkbookAsync(Stream excelStream, string fileName, bool replaceExisting = false)
     {
         var result = new ExcelImportResult { FileName = Path.GetFileName(fileName) };
 
@@ -169,11 +169,30 @@ public class ExcelImportService
                 }
             }
 
-            // 10. Ghi nguyên tử trong 1 transaction SQLite (upsert theo khóa ổn định, không tự xóa lịch sử cũ)
+            // 10. Ghi nguyên tử trong 1 transaction SQLite
             await using var tx = await _db.Database.BeginTransactionAsync();
             var originalAutoDetect = _db.ChangeTracker.AutoDetectChangesEnabled;
             try
             {
+                if (replaceExisting)
+                {
+                    await _db.SubmissionAnswerItems.ExecuteDeleteAsync();
+                    await _db.SubmissionAnswers.ExecuteDeleteAsync();
+                    await _db.Submissions.ExecuteDeleteAsync();
+                    await _db.ExamAssignments.ExecuteDeleteAsync();
+                    await _db.ExamClasses.ExecuteDeleteAsync();
+                    await _db.InProgressSessions.ExecuteDeleteAsync();
+                    await _db.ExamMatrices.ExecuteDeleteAsync();
+                    await _db.Specifications.ExecuteDeleteAsync();
+                    await _db.BankQuestionItems.ExecuteDeleteAsync();
+                    await _db.BankQuestions.ExecuteDeleteAsync();
+                    await _db.Exams.ExecuteDeleteAsync();
+                    await _db.Students.ExecuteDeleteAsync();
+                    await _db.Classes.ExecuteDeleteAsync();
+                    await _db.QuestionBanks.ExecuteDeleteAsync();
+                    _db.ChangeTracker.Clear();
+                }
+
                 // 10a. QuestionBanks
                 foreach (var bank in questionBanksToUpsert.Values)
                 {
@@ -1188,7 +1207,7 @@ public class ExcelImportService
         }
 
         if (colGroup is null)
-            result.SourceLimitations.Add("Tab 'DanhSachBai' chưa có cột 'NhomTuongDuong': Cảnh báo tụt điểm cần giáo viên xác nhận nhóm bài tương đương mới so sánh được.");
+            result.SourceLimitations.Add("Tab 'DanhSachBai' dùng định dạng chuẩn 1.12.0 (không có cột 'NhomTuongDuong'): Hệ thống tự gom nhóm bài tương đương theo cột 'Loại' (ví dụ 'Kiểm tra lấy điểm').");
         if (colMaxScore is null)
             result.SourceLimitations.Add("Tab 'DanhSachBai' chưa có cột 'ThangDiem': Hệ thống tạm mặc định thang điểm 10.");
 
@@ -1215,10 +1234,11 @@ public class ExcelImportService
                 subject = linkedBank.Subject;
             if (string.IsNullOrWhiteSpace(subject)) subject = "Chưa phân môn";
 
-            var group = NullIfWhiteSpace(colGroup.HasValue ? GetCellText(ws.Cell(r, colGroup.Value)) : null);
-
             var examType = colExamType.HasValue ? GetCellText(ws.Cell(r, colExamType.Value)) : "Kiểm tra";
             if (string.IsNullOrWhiteSpace(examType)) examType = "Kiểm tra";
+
+            var group = NullIfWhiteSpace(colGroup.HasValue ? GetCellText(ws.Cell(r, colGroup.Value)) : null)
+                        ?? examType;
 
             double maxScore = 10.0;
             if (colMaxScore.HasValue && !ws.Cell(r, colMaxScore.Value).IsEmpty())

@@ -173,6 +173,69 @@ public class AnalyticsService
             })
             .ToList();
 
+        // Danh sách học sinh của lớp để giáo viên tra cứu điểm kém / bị khóa / chưa nộp (ẩn danh, đối chiếu bằng STT + Lớp)
+        var studentOrderMap = await _db.Students
+            .Where(s => s.ClassCode == selectedClass.ClassCode)
+            .ToDictionaryAsync(s => s.StudentPseudoId, s => s.StudentOrder, StringComparer.OrdinalIgnoreCase);
+
+        var officialByStudent = officialSubs
+            .GroupBy(s => s.StudentPseudoId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        var studentRows = new List<StudentScoreRow>(assignedSet.Count);
+        foreach (var pseudoId in assignedSet)
+        {
+            studentOrderMap.TryGetValue(pseudoId, out var orderNo);
+            if (officialByStudent.TryGetValue(pseudoId, out var sub))
+            {
+                var statusLabel = sub.Status switch
+                {
+                    SubmissionStatuses.Valid when sub.Score10.HasValue && Math.Abs(sub.Score10.Value) < 1e-9 => "Điểm 0 hợp lệ",
+                    SubmissionStatuses.Valid => "Hợp lệ",
+                    SubmissionStatuses.Locked => "Bị khóa",
+                    SubmissionStatuses.Invalid => "Không hợp lệ / Hủy",
+                    _ => "Chưa xác định"
+                };
+
+                studentRows.Add(new StudentScoreRow
+                {
+                    StudentOrder = orderNo,
+                    ClassCode = selectedClass.ClassCode,
+                    StudentPseudoId = pseudoId,
+                    Score10 = sub.Score10,
+                    Status = sub.Status,
+                    StatusLabel = statusLabel,
+                    Note = !string.IsNullOrWhiteSpace(sub.InvalidReason)
+                        ? sub.InvalidReason
+                        : (sub.Score10.HasValue && sub.Score10.Value < 5.0 && sub.Status == SubmissionStatuses.Valid ? "Cần kèm thêm" : null),
+                    CorrectCount = sub.CorrectCount,
+                    TotalQuestions = sub.TotalQuestions,
+                    SubmittedAt = sub.SubmittedAt
+                });
+            }
+            else
+            {
+                studentRows.Add(new StudentScoreRow
+                {
+                    StudentOrder = orderNo,
+                    ClassCode = selectedClass.ClassCode,
+                    StudentPseudoId = pseudoId,
+                    Score10 = null,
+                    Status = "NOT_SUBMITTED",
+                    StatusLabel = "Chưa nộp",
+                    Note = "Chưa có bài nộp trong nguồn",
+                    SubmittedAt = null
+                });
+            }
+        }
+
+        vm.StudentRows = studentRows
+            .OrderBy(r => r.Status == SubmissionStatuses.Valid ? 0 : (r.Status is SubmissionStatuses.Locked or SubmissionStatuses.Invalid ? 1 : 2))
+            .ThenBy(r => r.Score10 ?? 999.0)
+            .ThenBy(r => r.StudentOrder ?? int.MaxValue)
+            .ThenBy(r => r.StudentPseudoId)
+            .ToList();
+
         return vm;
     }
 

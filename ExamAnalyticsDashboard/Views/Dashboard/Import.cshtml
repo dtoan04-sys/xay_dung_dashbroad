@@ -22,6 +22,114 @@
     </div>
 }
 
+@if (Model.Result is not null)
+{
+    <div class="ed-alert @(Model.Result.Success ? "is-emerald" : "is-rose")"
+         role="status"
+         aria-live="polite"
+         aria-label="Kết quả nạp dữ liệu">
+        <svg class="ed-icon" aria-hidden="true">
+            <use href="@(Model.Result.Success ? "#check" : "#alert")" />
+        </svg>
+        <div class="ed-alert-body">
+            <p>
+                <strong>@(Model.Result.Success ? "Nhập dữ liệu thành công" : "Nhập dữ liệu không thành công")</strong>
+                @if (!string.IsNullOrWhiteSpace(Model.Result.FileName))
+                {
+                    <span>— @Model.Result.FileName</span>
+                }
+            </p>
+            @if (!string.IsNullOrWhiteSpace(Model.Result.Message))
+            {
+                <p>@Model.Result.Message</p>
+            }
+
+            @if (Model.Result.Success)
+            {
+                <p class="ed-tabular">
+                    Lớp: <strong>@Model.Result.ClassesUpserted</strong> ·
+                    Học sinh (giả danh): <strong>@Model.Result.StudentsUpserted</strong> ·
+                    Bài kiểm tra: <strong>@Model.Result.ExamsUpserted</strong> ·
+                    Lượt nộp: <strong>@Model.Result.SubmissionsUpserted</strong>
+                    (Bị khóa/Hủy: <strong>@Model.Result.LockedOrInvalidCount</strong>, Chưa xác định: <strong>@Model.Result.UnknownStatusCount</strong>) ·
+                    Câu trả lời: <strong>@Model.Result.AnswersUpserted</strong>
+                    @if (Model.Result.AnswerItemsUpserted > 0)
+                    {
+                        <span>(Ý Đúng/Sai: <strong>@Model.Result.AnswerItemsUpserted</strong>)</span>
+                    }
+                </p>
+                @if (Model.Result.QuestionBanksUpserted > 0 || Model.Result.BankQuestionsUpserted > 0 || Model.Result.SpecificationsUpserted > 0 || Model.Result.ExamMatricesUpserted > 0 || Model.Result.InProgressSessionsUpserted > 0)
+                {
+                    <p class="ed-tabular">
+                        Ngân hàng: <strong>@Model.Result.QuestionBanksUpserted</strong> ·
+                        Câu hỏi NH: <strong>@Model.Result.BankQuestionsUpserted</strong>
+                        @if (Model.Result.BankQuestionItemsUpserted > 0)
+                        {
+                            <span>(Phương án/ý: <strong>@Model.Result.BankQuestionItemsUpserted</strong>)</span>
+                        } ·
+                        Đặc tả: <strong>@Model.Result.SpecificationsUpserted</strong> ·
+                        Ma trận: <strong>@Model.Result.ExamMatricesUpserted</strong> ·
+                        Phiên đang làm: <strong>@Model.Result.InProgressSessionsUpserted</strong>
+                    </p>
+                }
+                <div class="ed-alert-actions">
+                    <a asp-action="Index" class="ed-alert-link">
+                        <span>Xem Phổ điểm</span>
+                        <svg class="ed-icon is-sm" aria-hidden="true"><use href="#arrow-right" /></svg>
+                    </a>
+                    <a asp-action="ItemAnalysis" class="ed-alert-link">
+                        <span>Xem Phân tích câu hỏi</span>
+                        <svg class="ed-icon is-sm" aria-hidden="true"><use href="#arrow-right" /></svg>
+                    </a>
+                    <a asp-action="DropAlerts" class="ed-alert-link">
+                        <span>Xem Cảnh báo tụt điểm</span>
+                        <svg class="ed-icon is-sm" aria-hidden="true"><use href="#arrow-right" /></svg>
+                    </a>
+                </div>
+            }
+
+            @if (Model.Result.Errors.Any())
+            {
+                <div class="ed-stack" style="gap: 4px; margin-top: 4px;">
+                    <strong>Chi tiết lỗi cần sửa trong file Excel:</strong>
+                    <ul style="padding-left: 18px; display: flex; flex-direction: column; gap: 2px;">
+                        @foreach (var err in Model.Result.Errors.Take(25))
+                        {
+                            <li>@err</li>
+                        }
+                    </ul>
+                </div>
+            }
+
+            @if (Model.Result.Warnings.Any())
+            {
+                <div class="ed-stack" style="gap: 4px; margin-top: 4px;">
+                    <strong>Cảnh báo định dạng:</strong>
+                    <ul style="padding-left: 18px; display: flex; flex-direction: column; gap: 2px;">
+                        @foreach (var warn in Model.Result.Warnings.Take(15))
+                        {
+                            <li>@warn</li>
+                        }
+                    </ul>
+                </div>
+            }
+
+            @if (Model.Result.SourceLimitations.Any())
+            {
+                <div class="ed-stack" style="gap: 4px; margin-top: 4px;">
+                    <strong>Giới hạn dữ liệu nguồn được ghi nhận:</strong>
+                    <ul style="padding-left: 18px; display: flex; flex-direction: column; gap: 2px;">
+                        @foreach (var lim in Model.Result.SourceLimitations)
+                        {
+                            <li>@lim</li>
+                        }
+                    </ul>
+                </div>
+            }
+        </div>
+    </div>
+}
+
 <div class="ed-grid-import">
     <!-- Left Column (7fr): Upload & Import -->
     <section class="ed-card" aria-label="Chọn file Excel">
@@ -31,7 +139,7 @@
         </header>
 
         <div class="ed-card-body">
-            <form method="post" asp-action="Import" enctype="multipart/form-data" class="ed-stack">
+            <form method="post" asp-action="Import" enctype="multipart/form-data" class="ed-stack" data-import-form>
                 @Html.AntiForgeryToken()
 
                 <div class="ed-dropzone"
@@ -40,7 +148,7 @@
                      data-dropzone
                      data-dropzone-input="#excelFile"
                      aria-label="Kéo thả file .xlsx vào đây hoặc bấm để chọn file">
-                    <input id="excelFile" name="excelFile" type="file" accept=".xlsx" class="ed-sr-only" required />
+                    <input id="excelFile" name="excelFile" type="file" accept=".xlsx" class="ed-sr-only" />
 
                     <span class="ed-dropzone-icon" aria-hidden="true">
                         <svg class="ed-icon is-xl" aria-hidden="true"><use href="#file-excel" /></svg>
@@ -93,8 +201,20 @@
                     </div>
                 </div>
 
+                <div class="ed-alert is-rose" role="alert" data-import-client-error hidden>
+                    <svg class="ed-icon" aria-hidden="true"><use href="#alert" /></svg>
+                    <div class="ed-alert-body">
+                        <span>Vui lòng chọn một file Excel (.xlsx) trước khi bấm Nhập dữ liệu.</span>
+                    </div>
+                </div>
+
+                <label class="ed-row" style="gap: 8px; cursor: pointer; font-size: 0.92rem; color: var(--ed-text-muted);">
+                    <input type="checkbox" name="replaceExisting" value="true" checked style="width: 16px; height: 16px; accent-color: var(--ed-primary);" />
+                    <span>Thay thế dữ liệu cũ trước khi nhập (tránh trộn lẫn đề &amp; lớp của file trước)</span>
+                </label>
+
                 <div class="ed-row">
-                    <button type="submit" class="ed-btn ed-btn-primary">
+                    <button type="submit" class="ed-btn ed-btn-primary" data-loading-text="Đang nhập dữ liệu...">
                         <svg class="ed-icon" aria-hidden="true"><use href="#upload" /></svg>
                         <span>Nhập dữ liệu</span>
                     </button>
@@ -102,9 +222,9 @@
             </form>
 
             <div class="ed-row" style="padding-top: 8px; border-top: 1px solid var(--ed-border);">
-                <form method="post" asp-action="ImportSampleWorkbook">
+                <form method="post" asp-action="ImportSampleWorkbook" data-loading-form>
                     @Html.AntiForgeryToken()
-                    <button type="submit" class="ed-btn ed-btn-secondary">
+                    <button type="submit" class="ed-btn ed-btn-secondary" data-loading-text="Đang nạp dữ liệu mẫu...">
                         <svg class="ed-icon is-sm" aria-hidden="true"><use href="#plus" /></svg>
                         <span>Tạo &amp; nạp dữ liệu mẫu</span>
                     </button>
@@ -119,103 +239,6 @@
             <p class="ed-card-meta">
                 Bộ mẫu Tin học 10 gồm điểm 0 hợp lệ, bài bị khóa, học sinh chưa nộp, câu có Pearson r âm, câu có điểm từng phần và lịch sử tụt điểm để thử đầy đủ 3 màn hình phân tích.
             </p>
-
-            @if (Model.Result is not null)
-            {
-                <div class="ed-alert @(Model.Result.Success ? "is-emerald" : "is-rose")"
-                     role="region"
-                     aria-label="Kết quả nạp dữ liệu">
-                    <svg class="ed-icon" aria-hidden="true">
-                        <use href="@(Model.Result.Success ? "#check" : "#alert")" />
-                    </svg>
-                    <div class="ed-alert-body">
-                        <p><strong>@Model.Result.Message</strong></p>
-
-                        @if (Model.Result.Success)
-                        {
-                            <p class="ed-tabular">
-                                Lớp: <strong>@Model.Result.ClassesUpserted</strong> ·
-                                Học sinh (giả danh): <strong>@Model.Result.StudentsUpserted</strong> ·
-                                Bài kiểm tra: <strong>@Model.Result.ExamsUpserted</strong> ·
-                                Lượt nộp: <strong>@Model.Result.SubmissionsUpserted</strong>
-                                (Bị khóa/Hủy: <strong>@Model.Result.LockedOrInvalidCount</strong>, Chưa xác định: <strong>@Model.Result.UnknownStatusCount</strong>) ·
-                                Câu trả lời: <strong>@Model.Result.AnswersUpserted</strong>
-                                @if (Model.Result.AnswerItemsUpserted > 0)
-                                {
-                                    <span>(Ý Đúng/Sai: <strong>@Model.Result.AnswerItemsUpserted</strong>)</span>
-                                }
-                            </p>
-                            @if (Model.Result.QuestionBanksUpserted > 0 || Model.Result.BankQuestionsUpserted > 0 || Model.Result.SpecificationsUpserted > 0 || Model.Result.ExamMatricesUpserted > 0 || Model.Result.InProgressSessionsUpserted > 0)
-                            {
-                                <p class="ed-tabular">
-                                    Ngân hàng: <strong>@Model.Result.QuestionBanksUpserted</strong> ·
-                                    Câu hỏi NH: <strong>@Model.Result.BankQuestionsUpserted</strong>
-                                    @if (Model.Result.BankQuestionItemsUpserted > 0)
-                                    {
-                                        <span>(Phương án/ý: <strong>@Model.Result.BankQuestionItemsUpserted</strong>)</span>
-                                    } ·
-                                    Đặc tả: <strong>@Model.Result.SpecificationsUpserted</strong> ·
-                                    Ma trận: <strong>@Model.Result.ExamMatricesUpserted</strong> ·
-                                    Phiên đang làm: <strong>@Model.Result.InProgressSessionsUpserted</strong>
-                                </p>
-                            }
-                            <div class="ed-alert-actions">
-                                <a asp-action="Index" class="ed-alert-link">
-                                    <span>Xem Phổ điểm</span>
-                                    <svg class="ed-icon is-sm" aria-hidden="true"><use href="#arrow-right" /></svg>
-                                </a>
-                                <a asp-action="ItemAnalysis" class="ed-alert-link">
-                                    <span>Xem Phân tích câu hỏi</span>
-                                    <svg class="ed-icon is-sm" aria-hidden="true"><use href="#arrow-right" /></svg>
-                                </a>
-                                <a asp-action="DropAlerts" class="ed-alert-link">
-                                    <span>Xem Cảnh báo tụt điểm</span>
-                                    <svg class="ed-icon is-sm" aria-hidden="true"><use href="#arrow-right" /></svg>
-                                </a>
-                            </div>
-                        }
-
-                        @if (Model.Result.Errors.Any())
-                        {
-                            <div class="ed-stack" style="gap: 4px; margin-top: 4px;">
-                                <strong>Chi tiết lỗi cần sửa trong file Excel:</strong>
-                                <ul style="padding-left: 18px; display: flex; flex-direction: column; gap: 2px;">
-                                    @foreach (var err in Model.Result.Errors.Take(25))
-                                    {
-                                        <li>@err</li>
-                                    }
-                                </ul>
-                            </div>
-                        }
-
-                        @if (Model.Result.Warnings.Any())
-                        {
-                            <div class="ed-stack" style="gap: 4px; margin-top: 4px;">
-                                <strong>Cảnh báo định dạng:</strong>
-                                <ul style="padding-left: 18px; display: flex; flex-direction: column; gap: 2px;">
-                                    @foreach (var warn in Model.Result.Warnings.Take(15))
-                                    {
-                                        <li>@warn</li>
-                                    }
-                                </ul>
-                            </div>
-                        }
-
-                        @if (Model.Result.SourceLimitations.Any())
-                        {
-                            <div class="ed-stack" style="gap: 4px; margin-top: 4px;">
-                                <strong>Giới hạn dữ liệu nguồn được ghi nhận:</strong>
-                                <ul style="padding-left: 18px; display: flex; flex-direction: column; gap: 2px;">
-                                    @foreach (var lim in Model.Result.SourceLimitations)
-                                    {
-                                        <li>@lim</li>
-                                    }
-                                </ul>
-                            </div>
-                        }
-                    </div>
-                </div>
-            }
         </div>
     </section>
 

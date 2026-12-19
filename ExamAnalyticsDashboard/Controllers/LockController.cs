@@ -87,6 +87,19 @@ public class LockController : Controller
     }
 
     [HttpGet]
+    public IActionResult QuickLock()
+    {
+        var state = _appLockService.GetState();
+        if (!state.IsEnabled)
+        {
+            return RedirectToAction(nameof(Settings));
+        }
+
+        _appLockService.LockNow(HttpContext);
+        return RedirectToAction(nameof(Index));
+    }
+
+    [HttpGet]
     public IActionResult Settings()
     {
         if (_appLockService.RequiresLockScreen(HttpContext))

@@ -113,13 +113,46 @@
         });
     });
 
-    // 4. Confirmation prompts for sensitive actions (e.g., Restore backup)
+    // 4. Confirmation prompts & import form validation/loading state
     document.addEventListener('submit', (e) => {
         const form = e.target;
         if (!(form instanceof HTMLFormElement)) return;
         const msg = form.getAttribute('data-confirm');
         if (msg && !window.confirm(msg)) {
             e.preventDefault();
+            return;
         }
+
+        if (form.hasAttribute('data-import-form')) {
+            const fileInput = form.querySelector('input[type="file"]');
+            const errBox = form.querySelector('[data-import-client-error]');
+            if (fileInput && (!fileInput.files || fileInput.files.length === 0)) {
+                e.preventDefault();
+                if (errBox) errBox.hidden = false;
+                return;
+            }
+            if (errBox) errBox.hidden = true;
+        }
+
+        const submitBtn = form.querySelector('button[type="submit"][data-loading-text]');
+        if (submitBtn) {
+            const loadingText = submitBtn.getAttribute('data-loading-text');
+            submitBtn.disabled = true;
+            const span = submitBtn.querySelector('span');
+            if (span && loadingText) {
+                span.textContent = loadingText;
+            }
+        }
+    });
+
+    // Clear inline client error when a file is chosen
+    document.querySelectorAll('[data-import-form] input[type="file"]').forEach((input) => {
+        input.addEventListener('change', () => {
+            const form = input.closest('[data-import-form]');
+            const errBox = form ? form.querySelector('[data-import-client-error]') : null;
+            if (errBox && input.files && input.files.length > 0) {
+                errBox.hidden = true;
+            }
+        });
     });
 })();

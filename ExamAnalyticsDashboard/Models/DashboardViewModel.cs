@@ -26,10 +26,25 @@ public class DashboardViewModel
     public double? AverageScore { get; set; }
     public double? MedianScore { get; set; }
 
+    public List<StudentScoreRow> StudentRows { get; set; } = new();
     public List<SubmissionSummaryRow> NonValidSubmissions { get; set; } = new();
     public List<string> DataLimitations { get; set; } = new();
     public string? FilterMessage { get; set; }
     public string? ErrorMessage { get; set; }
+}
+
+public class StudentScoreRow
+{
+    public int? StudentOrder { get; set; }
+    public string ClassCode { get; set; } = "";
+    public string StudentPseudoId { get; set; } = "";
+    public double? Score10 { get; set; }
+    public string Status { get; set; } = "";
+    public string StatusLabel { get; set; } = "";
+    public string? Note { get; set; }
+    public int? CorrectCount { get; set; }
+    public int? TotalQuestions { get; set; }
+    public DateTime? SubmittedAt { get; set; }
 }
 
 public class SubmissionSummaryRow

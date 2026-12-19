@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Windows.Forms;
 using ExamAnalyticsDashboard.Data;
+using ExamAnalyticsDashboard.Desktop;
 using ExamAnalyticsDashboard.Services;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -169,104 +170,8 @@ public class Program
         System.Windows.Forms.Application.EnableVisualStyles();
         System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
 
-        using var form = new Form
-        {
-            Text = "EduLens — Phân tích kết quả kiểm tra",
-            StartPosition = FormStartPosition.CenterScreen,
-            Size = new Size(1360, 860),
-            MinimumSize = new Size(1024, 680)
-        };
-
-        using var appIcon = Icon.ExtractAssociatedIcon(System.Windows.Forms.Application.ExecutablePath);
-        if (appIcon is not null)
-        {
-            form.Icon = appIcon;
-        }
-
-        var webView = new WebView2
-        {
-            Dock = DockStyle.Fill
-        };
-        form.Controls.Add(webView);
-
-        form.Shown += async (_, _) =>
-        {
-            try
-            {
-                var userDataFolder = Path.Combine(storagePaths.DataDirectory, "webview2");
-                Directory.CreateDirectory(userDataFolder);
-
-                var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: userDataFolder);
-                await webView.EnsureCoreWebView2Async(environment);
-
-                if (webView.CoreWebView2 is not null)
-                {
-                    webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
-                    webView.CoreWebView2.Settings.AreDevToolsEnabled = isDevelopment;
-                    webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
-                    webView.CoreWebView2.Navigate(url);
-                }
-            }
-            catch (WebView2RuntimeNotFoundException)
-            {
-                ShowBrowserFallback(form, webView, url,
-                    "Không tìm thấy Microsoft Edge WebView2 Runtime trên máy tính này.");
-            }
-            catch (Exception ex)
-            {
-                ShowBrowserFallback(form, webView, url,
-                    $"Không thể khởi tạo giao diện nhúng WebView2 ({ex.Message}).");
-            }
-        };
-
+        using var form = new EduLensShellForm(url, storagePaths, isDevelopment, OpenInDefaultBrowser);
         System.Windows.Forms.Application.Run(form);
-    }
-
-    private static void ShowBrowserFallback(Form form, WebView2 webView, string url, string reason)
-    {
-        if (form.IsDisposed)
-            return;
-
-        form.Controls.Remove(webView);
-        webView.Dispose();
-
-        OpenInDefaultBrowser(url);
-
-        MessageBox.Show(
-            form,
-            $"{reason}\n\nEduLens đã mở trong trình duyệt mặc định tại:\n{url}\n\nVui lòng giữ cửa sổ EduLens mở trong khi sử dụng.",
-            "EduLens — Chế độ trình duyệt mặc định",
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Information);
-
-        var panel = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            Padding = new Padding(32),
-            AutoScroll = true
-        };
-
-        var label = new Label
-        {
-            AutoSize = true,
-            MaximumSize = new Size(760, 0),
-            Font = new Font("Segoe UI", 11F, FontStyle.Regular),
-            Text = $"{reason}\n\nEduLens đang chạy cục bộ tại: {url}\nGiữ cửa sổ này mở khi làm việc trên trình duyệt, và đóng cửa sổ này để tắt máy chủ cục bộ."
-        };
-
-        var reopenButton = new Button
-        {
-            Text = "Mở lại trong trình duyệt mặc định",
-            AutoSize = true,
-            Margin = new Padding(0, 16, 0, 0),
-            Padding = new Padding(12, 6, 12, 6)
-        };
-        reopenButton.Click += (_, _) => OpenInDefaultBrowser(url);
-
-        panel.Controls.Add(label);
-        panel.Controls.Add(reopenButton);
-        form.Controls.Add(panel);
     }
 
     private static int ResolveAvailableLoopbackPort(int preferredPort)

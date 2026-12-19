@@ -470,6 +470,10 @@
     min-inline-size: 0;
   }
 
+  .ed-stack > .ed-field {
+    flex: 0 0 auto;
+  }
+
   .ed-field.is-wide {
     flex: 2 1 280px;
   }

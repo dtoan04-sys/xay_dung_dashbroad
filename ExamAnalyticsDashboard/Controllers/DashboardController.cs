@@ -75,7 +75,7 @@ public class DashboardController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [RequestSizeLimit(25 * 1024 * 1024)]
-    public async Task<IActionResult> Import(IFormFile? excelFile)
+    public async Task<IActionResult> Import(IFormFile? excelFile, bool replaceExisting = false)
     {
         ExcelImportResult result;
         if (excelFile is null || excelFile.Length == 0)
@@ -97,7 +97,7 @@ public class DashboardController : Controller
         else
         {
             await using var stream = excelFile.OpenReadStream();
-            result = await _importer.ImportWorkbookAsync(stream, excelFile.FileName);
+            result = await _importer.ImportWorkbookAsync(stream, excelFile.FileName, replaceExisting);
         }
 
         var vm = await BuildImportPageViewModelAsync(result, null);
