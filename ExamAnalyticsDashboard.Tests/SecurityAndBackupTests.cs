@@ -1,10 +1,15 @@
+using System.Reflection;
+using ExamAnalyticsDashboard.Controllers;
 using ExamAnalyticsDashboard.Data;
 using ExamAnalyticsDashboard.Models;
 using ExamAnalyticsDashboard.Services;
 using ExamAnalyticsDashboard.Tests.TestHelpers;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.FileProviders;
 
 namespace ExamAnalyticsDashboard.Tests;
 
@@ -463,6 +468,181 @@ public class SecurityAndBackupTests
         Assert.DoesNotContain(legacyArchive2, listedNames);
         Assert.DoesNotContain(listedNames, name =>
             name.StartsWith("analytics_pre_v1_12_", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void Pseudonymizer_RegenerateAndSaveKey_ArchivesPreviousCorruptKeyAsBakAndSavesValidNewKey()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var tempDir = CreateIsolatedTempDir("pseudo_bak");
+        try
+        {
+            var paths = new AppStoragePaths(tempDir);
+            var corruptBytes = new byte[] { 0xDE, 0xAD, 0xBE, 0xEF, 0x10, 0x20, 0x30, 0x40 };
+            File.WriteAllBytes(paths.HmacKeyPath, corruptBytes);
+
+            var service = new PseudonymizerService(paths);
+            Assert.True(service.IsKeyUnreadable);
+            Assert.False(service.KeyWasNewlyCreated);
+
+            service.RegenerateAndSaveKey();
+
+            var archivedFiles = Directory.GetFiles(paths.DataDirectory, "hmac.key.bak_*");
+            var archivedPath = Assert.Single(archivedFiles);
+            Assert.Equal(corruptBytes, File.ReadAllBytes(archivedPath));
+
+            Assert.False(service.IsKeyUnreadable);
+            Assert.False(string.IsNullOrWhiteSpace(service.KeyFingerprint));
+            Assert.True(File.Exists(paths.HmacKeyPath));
+            Assert.NotEqual(corruptBytes, File.ReadAllBytes(paths.HmacKeyPath));
+
+            var reloaded = new PseudonymizerService(paths);
+            Assert.False(reloaded.IsKeyUnreadable);
+            Assert.False(reloaded.KeyWasNewlyCreated);
+            Assert.Equal(service.KeyFingerprint, reloaded.KeyFingerprint);
+
+            var id1 = service.PseudonymizeStudentCode("10A1|HS001");
+            var id2 = reloaded.PseudonymizeStudentCode("10A1|HS001");
+            Assert.StartsWith("HS-", id1);
+            Assert.Equal(id1, id2);
+        }
+        finally
+        {
+            TryDeleteDir(tempDir);
+        }
+    }
+
+    [Fact]
+    public void LockController_QuickLockRequiresPostWithAntiForgery_AndLockAllSessionsInvalidatesUnlockedSession()
+    {
+        // 1. Reflection check: QuickLock MUST be [HttpPost] + [ValidateAntiForgeryToken] and MUST NOT have [HttpGet]
+        var quickLockMethod = typeof(LockController).GetMethod(nameof(LockController.QuickLock));
+        Assert.NotNull(quickLockMethod);
+        Assert.NotNull(quickLockMethod!.GetCustomAttribute<HttpPostAttribute>());
+        Assert.NotNull(quickLockMethod.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
+        Assert.Null(quickLockMethod.GetCustomAttribute<HttpGetAttribute>());
+
+        // 2. Functional check: AppLockService.LockAllSessions() immediately invalidates a previously unlocked session
+        var tempDir = CreateIsolatedTempDir("lock_all_sessions");
+        try
+        {
+            var paths = new AppStoragePaths(tempDir);
+            var lockService = new AppLockService(paths);
+
+            var setupCtx = new DefaultHttpContext();
+            var setupRes = lockService.SetupPasscode(setupCtx, "Cô Minh Anh", "246810", "246810");
+            Assert.True(setupRes.Success, setupRes.ErrorMessage);
+
+            var setCookieHeader = setupCtx.Response.Headers.SetCookie
+                .FirstOrDefault(h => h is not null && h.StartsWith($"{AppLockService.UnlockCookieName}=", StringComparison.Ordinal));
+            Assert.False(string.IsNullOrWhiteSpace(setCookieHeader));
+            var cookiePair = setCookieHeader!.Split(';', 2)[0];
+
+            var unlockedCtx = new DefaultHttpContext();
+            unlockedCtx.Request.Headers.Cookie = cookiePair;
+            Assert.False(lockService.RequiresLockScreen(unlockedCtx));
+
+            // Calling LockAllSessions() rotates the in-memory session token without needing HttpContext
+            lockService.LockAllSessions();
+
+            Assert.True(lockService.RequiresLockScreen(unlockedCtx));
+        }
+        finally
+        {
+            TryDeleteDir(tempDir);
+        }
+    }
+
+    [Fact]
+    public async Task DashboardController_ImportReplaceExisting_WhenAutoBackupFails_AbortsAndPreservesExistingData()
+    {
+        using var scope = new FileDatabaseScope();
+        var pseudonymizer = new PseudonymizerService(scope.StoragePaths);
+
+        // 1. Seed existing data into the file-backed SQLite DB
+        using (var seedWb = BuildSimpleWorkbook("KT-ORIG", "10A1", "HS001", "SUB-ORIG-1", 8.0))
+        using (var seedDb = scope.CreateContext())
+        {
+            var seedRes = await new ExcelImportService(seedDb, pseudonymizer)
+                .ImportWorkbookAsync(seedWb, "original.xlsx", replaceExisting: false);
+            Assert.True(seedRes.Success, string.Join(" | ", seedRes.Errors));
+        }
+
+        // 2. Block backup directory deterministically by replacing the empty backups/ directory with a regular file
+        //    so SqliteBackupService.CreateBackup() fails on Directory.CreateDirectory() regardless of privileges
+        Directory.Delete(scope.StoragePaths.BackupDirectory, recursive: true);
+        File.WriteAllText(scope.StoragePaths.BackupDirectory, "blocked-backup-path");
+
+        // 3. Attempt POST Import(replaceExisting: true) via DashboardController
+        using (var replaceWb = BuildSimpleWorkbook("KT-NEW", "10A2", "HS999", "SUB-NEW-1", 9.5))
+        using (var controllerDb = scope.CreateContext())
+        {
+            var controller = new DashboardController(
+                controllerDb,
+                new AnalyticsService(controllerDb),
+                new ExcelImportService(controllerDb, pseudonymizer),
+                scope.CreateBackupService(),
+                scope.StoragePaths,
+                new StubWebHostEnvironment(scope.TempDirectory))
+            {
+                ControllerContext = new ControllerContext
+                {
+                    HttpContext = new DefaultHttpContext()
+                }
+            };
+
+            IFormFile formFile = new FormFile(replaceWb, 0, replaceWb.Length, "excelFile", "replace_attempt.xlsx");
+            var actionResult = await controller.Import(formFile, replaceExisting: true);
+
+            var viewResult = Assert.IsType<ViewResult>(actionResult);
+            var vm = Assert.IsType<ImportPageViewModel>(viewResult.Model);
+            Assert.NotNull(vm.Result);
+            Assert.False(vm.Result!.Success);
+            Assert.Contains("sao lưu", vm.Result.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("giữ nguyên", vm.Result.Message, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // 4. Verify all original DB rows remain intact and replacement workbook was NOT imported
+        using (var verifyDb = scope.CreateContext())
+        {
+            var classes = await verifyDb.Classes.ToListAsync();
+            var exams = await verifyDb.Exams.ToListAsync();
+            var submissions = await verifyDb.Submissions.ToListAsync();
+            var students = await verifyDb.Students.ToListAsync();
+
+            Assert.Single(classes);
+            Assert.Equal("10A1", classes[0].ClassCode);
+
+            Assert.Single(exams);
+            Assert.Equal("KT-ORIG", exams[0].ExamCode);
+
+            Assert.Single(submissions);
+            Assert.Equal("SUB-ORIG-1", submissions[0].SubmissionCode);
+            Assert.Equal(8.0, submissions[0].Score10!.Value, 4);
+
+            Assert.Single(students);
+            Assert.Equal(pseudonymizer.PseudonymizeStudentCode("HS001"), students[0].StudentPseudoId);
+        }
+    }
+
+    private sealed class StubWebHostEnvironment : IWebHostEnvironment
+    {
+        public StubWebHostEnvironment(string contentRootPath)
+        {
+            ContentRootPath = contentRootPath;
+            WebRootPath = contentRootPath;
+            ContentRootFileProvider = new NullFileProvider();
+            WebRootFileProvider = new NullFileProvider();
+        }
+
+        public string ApplicationName { get; set; } = "ExamAnalyticsDashboard.Tests";
+        public IFileProvider WebRootFileProvider { get; set; }
+        public string WebRootPath { get; set; }
+        public string EnvironmentName { get; set; } = "Development";
+        public string ContentRootPath { get; set; }
+        public IFileProvider ContentRootFileProvider { get; set; }
     }
 
     private static MemoryStream BuildSimpleWorkbook(

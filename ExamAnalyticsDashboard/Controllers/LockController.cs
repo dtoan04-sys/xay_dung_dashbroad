@@ -86,7 +86,8 @@ public class LockController : Controller
         return RedirectToAction(nameof(Index));
     }
 
-    [HttpGet]
+    [HttpPost]
+    [ValidateAntiForgeryToken]
     public IActionResult QuickLock()
     {
         var state = _appLockService.GetState();

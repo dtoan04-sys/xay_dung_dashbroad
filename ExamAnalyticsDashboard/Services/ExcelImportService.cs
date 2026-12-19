@@ -593,38 +593,51 @@ public class ExcelImportService
                 // 10l. SubmissionAnswers (BaiLam) & SubmissionAnswerItems
                 if (answersToUpsert.Count > 0)
                 {
-                    var subCodes = answersToUpsert.Values.Select(a => a.SubmissionCode).Distinct().ToList();
-                    var existingAnswers = await _db.SubmissionAnswers
-                        .Where(a => subCodes.Contains(a.SubmissionCode))
-                        .ToDictionaryAsync(a => $"{a.SubmissionCode}|{a.QuestionCode}|{a.QuestionVersion}", StringComparer.OrdinalIgnoreCase);
+                    if (!replaceExisting)
+                    {
+                        var subCodes = answersToUpsert.Values
+                            .Select(a => a.SubmissionCode)
+                            .Distinct()
+                            .ToList();
 
-                    var trackedAnswersByKey = new Dictionary<string, SubmissionAnswerEntity>(StringComparer.OrdinalIgnoreCase);
+                        var existingAnswerIds = await _db.SubmissionAnswers
+                            .Where(a => subCodes.Contains(a.SubmissionCode))
+                            .Select(a => a.Id)
+                            .ToListAsync();
 
+                        if (existingAnswerIds.Count > 0)
+                        {
+                            await _db.SubmissionAnswerItems
+                                .Where(i => existingAnswerIds.Contains(i.SubmissionAnswerId))
+                                .ExecuteDeleteAsync();
+
+                            await _db.SubmissionAnswers
+                                .Where(a => subCodes.Contains(a.SubmissionCode))
+                                .ExecuteDeleteAsync();
+
+                            var existingAnswerIdSet = existingAnswerIds.ToHashSet();
+                            foreach (var entry in _db.ChangeTracker.Entries<SubmissionAnswerItemEntity>()
+                                .Where(e => existingAnswerIdSet.Contains(e.Entity.SubmissionAnswerId))
+                                .ToList())
+                            {
+                                entry.State = EntityState.Detached;
+                            }
+
+                            foreach (var entry in _db.ChangeTracker.Entries<SubmissionAnswerEntity>()
+                                .Where(e => existingAnswerIdSet.Contains(e.Entity.Id))
+                                .ToList())
+                            {
+                                entry.State = EntityState.Detached;
+                            }
+                        }
+                    }
+
+                    var trackedAnswersByKey = new Dictionary<string, SubmissionAnswerEntity>(answersToUpsert.Count, StringComparer.OrdinalIgnoreCase);
+
+                    _db.SubmissionAnswers.AddRange(answersToUpsert.Values);
                     foreach (var kv in answersToUpsert)
                     {
-                        if (existingAnswers.TryGetValue(kv.Key, out var existing))
-                        {
-                            existing.ExamVersionCode = kv.Value.ExamVersionCode;
-                            existing.DisplayOrder = kv.Value.DisplayOrder;
-                            existing.EarnedScore = kv.Value.EarnedScore;
-                            existing.MaxScore = kv.Value.MaxScore;
-                            existing.IsBlank = kv.Value.IsBlank;
-                            existing.IsBinary = kv.Value.IsBinary;
-                            existing.QuestionType = kv.Value.QuestionType;
-                            existing.CognitiveLevel = kv.Value.CognitiveLevel;
-                            existing.Topic = kv.Value.Topic;
-                            existing.QuestionContent = kv.Value.QuestionContent;
-                            existing.OptionsText = kv.Value.OptionsText;
-                            existing.CorrectAnswer = kv.Value.CorrectAnswer;
-                            existing.StudentChoice = kv.Value.StudentChoice;
-                            existing.BankQuestionIndex = kv.Value.BankQuestionIndex;
-                            trackedAnswersByKey[kv.Key] = existing;
-                        }
-                        else
-                        {
-                            _db.SubmissionAnswers.Add(kv.Value);
-                            trackedAnswersByKey[kv.Key] = kv.Value;
-                        }
+                        trackedAnswersByKey[kv.Key] = kv.Value;
                         result.AnswersUpserted++;
                     }
 
@@ -633,19 +646,6 @@ public class ExcelImportService
 
                     if (answerItemsByAnswerKey.Count > 0)
                     {
-                        var answerIdsWithItems = answerItemsByAnswerKey.Keys
-                            .Where(k => trackedAnswersByKey.ContainsKey(k))
-                            .Select(k => trackedAnswersByKey[k].Id)
-                            .Distinct()
-                            .ToList();
-
-                        if (answerIdsWithItems.Count > 0)
-                        {
-                            await _db.SubmissionAnswerItems
-                                .Where(i => answerIdsWithItems.Contains(i.SubmissionAnswerId))
-                                .ExecuteDeleteAsync();
-                        }
-
                         var itemsToAdd = new List<SubmissionAnswerItemEntity>();
                         foreach (var kv in answerItemsByAnswerKey)
                         {

@@ -44,6 +44,7 @@ public sealed class EduLensShellForm : Form
     private readonly AppStoragePaths _storagePaths;
     private readonly bool _isDevelopment;
     private readonly Action<string> _openExternalBrowser;
+    private readonly Func<string> _onQuickLockNavigate;
 
     private readonly Panel _titleBar;
     private readonly TitleBarButton _maxBtn;
@@ -55,12 +56,14 @@ public sealed class EduLensShellForm : Form
         string baseUrl,
         AppStoragePaths storagePaths,
         bool isDevelopment,
-        Action<string> openExternalBrowser)
+        Action<string> openExternalBrowser,
+        Func<string> onQuickLockNavigate)
     {
         _baseUrl = baseUrl.TrimEnd('/');
         _storagePaths = storagePaths;
         _isDevelopment = isDevelopment;
         _openExternalBrowser = openExternalBrowser;
+        _onQuickLockNavigate = onQuickLockNavigate;
 
         Text = "EduLens — Phân tích kết quả kiểm tra";
         StartPosition = FormStartPosition.CenterScreen;
@@ -307,14 +310,24 @@ public sealed class EduLensShellForm : Form
 
     private void TriggerQuickLock()
     {
-        var quickLockUrl = $"{_baseUrl}/Lock/QuickLock";
-        if (_webView.CoreWebView2 is not null)
+        var relativePath = _onQuickLockNavigate();
+        if (string.IsNullOrWhiteSpace(relativePath))
         {
-            _webView.CoreWebView2.Navigate(quickLockUrl);
+            relativePath = "/Lock";
+        }
+        else if (!relativePath.StartsWith('/'))
+        {
+            relativePath = "/" + relativePath;
+        }
+
+        var targetUrl = $"{_baseUrl}{relativePath}";
+        if (!_webView.IsDisposed && _webView.CoreWebView2 is not null)
+        {
+            _webView.CoreWebView2.Navigate(targetUrl);
         }
         else
         {
-            _openExternalBrowser(quickLockUrl);
+            _openExternalBrowser(targetUrl);
         }
     }
 

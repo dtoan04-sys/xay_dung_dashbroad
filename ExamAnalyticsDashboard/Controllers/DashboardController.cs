@@ -99,20 +99,26 @@ public class DashboardController : Controller
             string? autoBackupFileName = null;
             if (replaceExisting && System.IO.File.Exists(_paths.DatabasePath))
             {
-                try
+                var dbInfo = new FileInfo(_paths.DatabasePath);
+                var hasExistingData = dbInfo.Length > 0 &&
+                    (await _db.Students.AnyAsync() || await _db.Exams.AnyAsync() || await _db.Submissions.AnyAsync());
+                if (hasExistingData)
                 {
-                    var dbInfo = new FileInfo(_paths.DatabasePath);
-                    var hasExistingData = dbInfo.Length > 0 &&
-                        (await _db.Students.AnyAsync() || await _db.Exams.AnyAsync() || await _db.Submissions.AnyAsync());
-                    if (hasExistingData)
+                    try
                     {
                         var backupPath = _backup.CreateBackup();
                         autoBackupFileName = Path.GetFileName(backupPath);
                     }
-                }
-                catch
-                {
-                    // Bỏ qua an toàn nếu CSDL còn trống/mới tạo hoặc chưa sẵn sàng sao lưu
+                    catch (Exception ex)
+                    {
+                        result = new ExcelImportResult
+                        {
+                            FileName = Path.GetFileName(excelFile.FileName),
+                            Success = false,
+                            Message = $"Không thể tạo bản sao lưu tự động trước khi thay thế dữ liệu ({ex.Message}). Dữ liệu cũ vẫn được giữ nguyên."
+                        };
+                        return View(await BuildImportPageViewModelAsync(result, null));
+                    }
                 }
             }
 
@@ -271,6 +277,23 @@ public class DashboardController : Controller
     private async Task<ImportPageViewModel> BuildImportPageViewModelAsync(ExcelImportResult? result, string? backupMessage)
     {
         var samplePath = GetSampleWorkbookPath();
+        List<BackupFileRow> backups;
+        try
+        {
+            backups = _backup.ListBackups()
+                .Select(f => new BackupFileRow
+                {
+                    FileName = f.Name,
+                    CreatedAt = f.LastWriteTime,
+                    SizeBytes = f.Length
+                })
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            backups = new List<BackupFileRow>();
+        }
+
         return new ImportPageViewModel
         {
             Result = result,
@@ -278,14 +301,7 @@ public class DashboardController : Controller
                 .OrderByDescending(b => b.ImportedAt)
                 .Take(8)
                 .ToListAsync(),
-            Backups = _backup.ListBackups()
-                .Select(f => new BackupFileRow
-                {
-                    FileName = f.Name,
-                    CreatedAt = f.LastWriteTime,
-                    SizeBytes = f.Length
-                })
-                .ToList(),
+            Backups = backups,
             DataDirectory = _paths.DataDirectory,
             HasSampleWorkbook = System.IO.File.Exists(samplePath),
             SampleWorkbookPath = samplePath,

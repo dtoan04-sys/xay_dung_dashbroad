@@ -198,9 +198,10 @@ public class Program
             return;
         }
 
+        var appLockService = app.Services.GetRequiredService<AppLockService>();
         try
         {
-            RunDesktopShell(localUrl, storagePaths, app.Environment.IsDevelopment());
+            RunDesktopShell(localUrl, storagePaths, app.Environment.IsDevelopment(), appLockService);
         }
         finally
         {
@@ -215,13 +216,26 @@ public class Program
         }
     }
 
-    private static void RunDesktopShell(string url, AppStoragePaths storagePaths, bool isDevelopment)
+    private static void RunDesktopShell(
+        string url,
+        AppStoragePaths storagePaths,
+        bool isDevelopment,
+        AppLockService appLockService)
     {
         System.Windows.Forms.Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         System.Windows.Forms.Application.EnableVisualStyles();
         System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
 
-        using var form = new EduLensShellForm(url, storagePaths, isDevelopment, OpenInDefaultBrowser);
+        string OnQuickLockNavigate()
+        {
+            if (!appLockService.GetState().IsEnabled)
+                return "/Lock/Settings";
+
+            appLockService.LockAllSessions();
+            return "/Lock";
+        }
+
+        using var form = new EduLensShellForm(url, storagePaths, isDevelopment, OpenInDefaultBrowser, OnQuickLockNavigate);
         System.Windows.Forms.Application.Run(form);
     }
 

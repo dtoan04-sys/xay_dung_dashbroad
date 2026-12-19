@@ -223,6 +223,14 @@ public class AppLockService
         }
     }
 
+    public void LockAllSessions()
+    {
+        lock (_sync)
+        {
+            _sessionToken = GenerateSessionToken();
+        }
+    }
+
     public AppLockResult UpdateSettings(
         HttpContext ctx,
         string actionType,

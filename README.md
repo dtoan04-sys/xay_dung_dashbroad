@@ -36,11 +36,11 @@ EduLens hỗ trợ cấu trúc dữ liệu Excel của Bộ trắc nghiệm 1.12
    - Cảnh báo khi **2 bài gần nhất liên tiếp thấp hơn mức nền** (trung bình 3 bài hợp lệ liền trước) từ $\ge 1{,}0$ điểm, hiển thị rõ `STT` + `Lớp` + mã giả danh để giáo viên đối chiếu ngay với `DanhSachLop`, đồng thời cảnh báo khi nhóm bài được suy luận tự động từ cột `Loại`.
 4. **Nhập Excel chuẩn Bộ trắc nghiệm 1.12.0 (`Dashboard/Import`)**
    - Hỗ trợ đầy đủ các sheet bắt buộc (`DanhSachLop`, `DanhSachBai`, `KetQua`), các sheet mở rộng (`BaiLam`, `NganHangCauHoi`, `DacTa`, `MaTran`, `BaiDangLam`, `DanhSachGiaoBai`) và các sheet ngân hàng động `NH_*`.
-   - Tùy chọn *"Thay thế toàn bộ dữ liệu cũ trước khi nhập"* mặc định **không tích chọn** để tránh ghi đè nhầm; khi được chọn trên CSDL đã có dữ liệu, hệ thống tự tạo bản sao lưu trước khi thay thế.
+   - Tùy chọn *"Thay thế toàn bộ dữ liệu cũ trước khi nhập"* mặc định **không tích chọn** để tránh ghi đè nhầm; khi được chọn trên CSDL đã có dữ liệu, hệ thống tự tạo bản sao lưu trước khi thay thế và tự động hủy nhập để giữ nguyên dữ liệu cũ nếu sao lưu thất bại.
    - Kiểm tra chặt chẽ toàn vẹn dữ liệu: chặn trùng bài nộp chính thức giữa các lần nhập tăng dần, bảo vệ dấu vân tay khóa HMAC (`app_metadata`), hạ trạng thái bản ghi `VALID` thiếu điểm về `UNKNOWN`, chuẩn hóa định danh câu hỏi xáo đề theo hàm băm nội dung kết hợp **cả thân câu lẫn phương án** (kèm tự động tách mã và cảnh báo nếu vẫn trùng trong cùng một lượt làm), làm sạch `raw_state_json` khỏi thông tin định danh và giả danh hóa tự động bằng `HMAC-SHA256`.
 5. **Sao lưu & Khôi phục (`Dashboard/Backup`)**
    - Tạo bản sao lưu cơ sở dữ liệu SQLite cục bộ, **tự động sao lưu trước khi thay thế dữ liệu** (`pre-replace`) và **tự động sao lưu an toàn trước khi khôi phục** (`analytics_pre_restore_*.db`).
-   - Trước khi ghi đè CSDL đang chạy khi khôi phục, hệ thống kiểm tra tính toàn vẹn tệp sao lưu bằng `PRAGMA integrity_check` và xác minh đủ các bảng lược đồ v1.12; đồng thời ẩn các bản chụp chuyển đổi lược đồ cũ (`analytics_pre_v1_12_*.db`) khỏi danh sách khôi phục.
+   - Trước khi ghi đè CSDL đang chạy khi khôi phục, `RestoreBackup` kiểm tra tính toàn vẹn tệp sao lưu bằng `PRAGMA integrity_check` và xác minh sự tồn tại của 4 bảng cốt lõi chuẩn v1.12 (`students`, `exams`, `submissions`, `question_banks`); đồng thời ẩn các bản chụp chuyển đổi lược đồ cũ (`analytics_pre_v1_12_*.db`) khỏi danh sách khôi phục.
 6. **Khóa ứng dụng bằng mã PIN kiểu Zalo PC (`Lock`)**
    - Thiết lập/đổi/tắt mã PIN bảo vệ dữ liệu trên máy dùng chung, băm khóa an toàn với `PBKDF2-SHA256`.
 
@@ -58,6 +58,17 @@ EduLens hỗ trợ cấu trúc dữ liệu Excel của Bộ trắc nghiệm 1.12
     - `hmac.key`: Khóa bí mật `HMAC-SHA256` được bảo vệ bằng **Windows DPAPI** gắn liền với tài khoản người dùng Windows hiện tại (`CurrentUser`) — không thể giải mã trực tiếp nếu chép sang tài khoản Windows hoặc máy tính khác.
     - `backups/`: Các bản sao lưu SQLite cục bộ.
   - **Lộ trình bảo mật (Roadmap):** Mã hóa toàn bộ cơ sở dữ liệu ở trạng thái nghỉ với **SQLCipher** và bổ sung **sao lưu di động mã hóa bằng mật khẩu (encrypted portable backup)** để di chuyển dữ liệu an toàn giữa nhiều máy tính.
+
+---
+
+## Giới hạn đã biết (Known Limitations)
+
+1. **CSDL SQLite và tệp sao lưu chưa mã hóa ở trạng thái nghỉ (*not encrypted at rest*):** Tệp `analytics.db` và các bản sao lưu trong `backups/` hiện chưa mã hóa toàn tệp (lộ trình phát triển: tích hợp **SQLCipher**). Dù không lưu họ tên/email học sinh, tệp vẫn giữ `Lớp` và `STT` nên cần lưu trên máy tính giáo viên do nhà trường ủy quyền.
+2. **Bản sao lưu không đóng gói kèm `hmac.key`:** Tệp sao lưu SQLite chỉ lưu cơ sở dữ liệu, không đi kèm `hmac.key` vì khóa này được bảo vệ bởi **Windows DPAPI (`DataProtectionScope.CurrentUser`)** gắn với tài khoản người dùng Windows hiện tại. Khi chuyển sang máy tính hoặc tài khoản Windows khác không có `hmac.key` gốc, ứng dụng chặn nhập tăng dần để tránh lệch mã giả danh (cần chọn thay thế toàn bộ dữ liệu để tạo khóa mới đồng bộ).
+3. **Ngưỡng cảnh báo tụt điểm là quy ước sư phạm:** Ngưỡng cảnh báo khi 2 bài liên tiếp thấp hơn $\ge 1{,}0$ điểm so với mức nền trung bình 3 bài liền trước là quy ước sư phạm trực quan, chưa chuẩn hóa **Z-score** theo độ khó tương đối giữa các đề kiểm tra trong lớp.
+4. **Phạm vi đo lường giáo dục (Psychometrics):** Phiên bản hiện tại tính độ khó ($p$), độ phân biệt **Corrected Item-Total Pearson ($r$)** (tương quan từng câu với tổng điểm các câu còn lại) và phân bố lựa chọn (*distractor analysis*). Các chỉ số độ tin cậy toàn đề như **KR-20 / Cronbach's Alpha** nằm ngoài phạm vi thực tập hiện tại.
+5. **Giới hạn của khóa ứng dụng bằng mã PIN:** Bộ đếm số lần nhập sai mã PIN và thời gian tạm khóa 15 giây được lưu trong **RAM** (tự đặt lại khi khởi động lại ứng dụng). Khóa PIN chỉ bảo vệ quyền truy cập giao diện ứng dụng trên máy tính dùng chung, không thay thế phân quyền truy cập tệp tin ở mức hệ điều hành.
+6. **Phạm vi đánh giá thực nghiệm:** Ứng dụng chưa trải qua khảo sát thực địa chính thức với giáo viên bên ngoài; việc kiểm thử hiện được tiến hành trên dữ liệu mẫu/tổng hợp chuẩn Bộ trắc nghiệm 1.12.0 và bộ kiểm thử tự động xUnit.
 
 ---
 

@@ -902,6 +902,141 @@ public class ExcelImportServiceTests
     }
 
     [Fact]
+    public async Task Import_ReimportSameSubmissionCodeAfterLegacyQuestionCodeFormat_ReplacesStaleAnswersWithoutDuplication()
+    {
+        using var scope = new TestDatabaseScope();
+
+        const string sharedStem = "Chọn biểu thức bằng 4.";
+        const string optionsQ1 = "A. 2 + 2\nB. 1 + 1";
+        const string optionsQ2 = "A. 3 + 3\nB. 2 × 2";
+
+        // Step 1: Seed baseline submission (SUB-UPG-1) and HMAC metadata via initial import without BaiLam
+        using (var initialWb = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop", new[] { "MaLop", "MaHS", "STT" }, new object?[][]
+            {
+                new object?[] { "10A1", "HS001", 1 }
+            })
+            .AddSheet("DanhSachBai", new[] { "MaDe", "TenDe", "Lop", "Mon", "ThangDiem", "NgayThi" }, new object?[][]
+            {
+                new object?[] { "E1", "Đề nâng cấp mã câu", "10A1", "Toán 10", 10, "2026-10-05" }
+            })
+            .AddSheet("KetQua", new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "TrangThai" }, new object?[][]
+            {
+                new object?[] { "SUB-UPG-1", "E1", "10A1", "HS001", 7.5, "VALID" }
+            })
+            .ToMemoryStream())
+        {
+            using var seedDb = scope.CreateContext();
+            var seedRes = await scope.CreateImportService(seedDb)
+                .ImportWorkbookAsync(initialWb, "legacy_seed.xlsx", replaceExisting: false);
+            Assert.True(seedRes.Success, string.Join(" | ", seedRes.Errors));
+        }
+
+        // Seed 2 legacy stem-only SubmissionAnswers rows (e.g. 8033f5c format) + a child answer item
+        using (var legacyDb = scope.CreateContext())
+        {
+            var legacyAns1 = new SubmissionAnswerEntity
+            {
+                SubmissionCode = "SUB-UPG-1",
+                QuestionCode = "E1-QLEGACY1",
+                QuestionVersion = "v1",
+                ExamVersionCode = "DEFAULT",
+                DisplayOrder = 1,
+                EarnedScore = 1.0,
+                MaxScore = 1.0,
+                IsBlank = false,
+                IsBinary = true,
+                QuestionContent = sharedStem
+            };
+            var legacyAns2 = new SubmissionAnswerEntity
+            {
+                SubmissionCode = "SUB-UPG-1",
+                QuestionCode = "E1-QLEGACY2",
+                QuestionVersion = "v1",
+                ExamVersionCode = "DEFAULT",
+                DisplayOrder = 2,
+                EarnedScore = 1.0,
+                MaxScore = 1.0,
+                IsBlank = false,
+                IsBinary = true,
+                QuestionContent = sharedStem
+            };
+            legacyDb.SubmissionAnswers.AddRange(legacyAns1, legacyAns2);
+            await legacyDb.SaveChangesAsync();
+
+            legacyDb.SubmissionAnswerItems.Add(new SubmissionAnswerItemEntity
+            {
+                SubmissionAnswerId = legacyAns1.Id,
+                ItemLabel = "a",
+                ItemText = "Ý cũ",
+                ExpectedValue = "Đúng",
+                StudentValue = "Đúng",
+                IsCorrect = true
+            });
+            await legacyDb.SaveChangesAsync();
+        }
+
+        // Step 2: Incrementally re-import (replaceExisting: false) the SAME SubmissionCode
+        // with 2 questions whose v1.0 stem+options hashes differ from E1-QLEGACY1 / E1-QLEGACY2
+        using (var reimportWb = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop", new[] { "MaLop", "MaHS", "STT" }, new object?[][]
+            {
+                new object?[] { "10A1", "HS001", 1 }
+            })
+            .AddSheet("DanhSachBai", new[] { "MaDe", "TenDe", "Lop", "Mon", "ThangDiem", "NgayThi" }, new object?[][]
+            {
+                new object?[] { "E1", "Đề nâng cấp mã câu", "10A1", "Toán 10", 10, "2026-10-05" }
+            })
+            .AddSheet("KetQua", new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "TrangThai" }, new object?[][]
+            {
+                new object?[] { "SUB-UPG-1", "E1", "10A1", "HS001", 7.5, "VALID" }
+            })
+            .AddSheet("BaiLam",
+                new[] { "Mã bài", "Câu", "Nội dung câu", "Phương án / Các ý", "Đáp án đúng", "Học sinh chọn", "Điểm câu", "DiemToiDa" },
+                new object?[][]
+                {
+                    new object?[] { "SUB-UPG-1", 1, sharedStem, optionsQ1, "A. 2 + 2", "A. 2 + 2", 1.0, 1.0 },
+                    new object?[] { "SUB-UPG-1", 2, sharedStem, optionsQ2, "B. 2 × 2", "A. 3 + 3", 0.5, 1.0 }
+                })
+            .ToMemoryStream())
+        {
+            using var reimportDb = scope.CreateContext();
+            var reimportRes = await scope.CreateImportService(reimportDb)
+                .ImportWorkbookAsync(reimportWb, "v1_upgrade_reimport.xlsx", replaceExisting: false);
+            Assert.True(reimportRes.Success, string.Join(" | ", reimportRes.Errors));
+            Assert.Equal(2, reimportRes.AnswersUpserted);
+        }
+
+        // Step 3: Verify SQLite has STILL 2 SubmissionAnswers (NOT 4!), stale legacy items gone,
+        // and GetItemAnalysisAsync shows exactly 2 questions with accurate score sum (1.5 / 2.0)
+        using (var verifyDb = scope.CreateContext())
+        {
+            var answers = await verifyDb.SubmissionAnswers
+                .Where(a => a.SubmissionCode == "SUB-UPG-1")
+                .OrderBy(a => a.DisplayOrder)
+                .ToListAsync();
+
+            Assert.Equal(2, answers.Count);
+            Assert.DoesNotContain(answers, a => a.QuestionCode == "E1-QLEGACY1");
+            Assert.DoesNotContain(answers, a => a.QuestionCode == "E1-QLEGACY2");
+            Assert.NotEqual(answers[0].QuestionCode, answers[1].QuestionCode);
+            Assert.Equal(1.5, answers.Sum(a => a.EarnedScore), 4);
+            Assert.Equal(2.0, answers.Sum(a => a.MaxScore), 4);
+            Assert.Empty(await verifyDb.SubmissionAnswerItems.ToListAsync());
+
+            var itemVm = await scope.CreateAnalyticsService(verifyDb).GetItemAnalysisAsync("E1", "10A1", null);
+            Assert.Equal(2, itemVm.Questions.Count);
+            Assert.DoesNotContain(itemVm.Questions, q => q.QuestionCode is "E1-QLEGACY1" or "E1-QLEGACY2");
+            Assert.All(itemVm.Questions, q => Assert.Equal(1, q.AttemptCount));
+
+            var totalMaxScore = itemVm.Questions.Sum(q => q.MaxScore);
+            var totalEarnedScore = itemVm.Questions.Sum(q => q.DifficultyIndex!.Value * q.MaxScore);
+            Assert.Equal(2.0, totalMaxScore, 4);
+            Assert.Equal(1.5, totalEarnedScore, 4);
+        }
+    }
+
+    [Fact]
     public async Task Import_InProgressSessions_RawStateJson_SanitizesPiiAndRetainsProgressFields()
     {
         using var scope = new TestDatabaseScope();

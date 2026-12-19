@@ -39,6 +39,20 @@ public class PseudonymizerService
             if (!string.IsNullOrEmpty(dir))
                 Directory.CreateDirectory(dir);
 
+            if (File.Exists(_keyPath))
+            {
+                var baseArchivePath = $"{_keyPath}.bak_{DateTime.Now:yyyyMMdd_HHmmss}";
+                var archivePath = baseArchivePath;
+                int counter = 1;
+                while (File.Exists(archivePath))
+                {
+                    archivePath = $"{baseArchivePath}_{counter}";
+                    counter++;
+                }
+
+                File.Move(_keyPath, archivePath);
+            }
+
             File.WriteAllBytes(_keyPath, bytesToWrite);
             _secretKey = rawKey;
             IsKeyUnreadable = false;
