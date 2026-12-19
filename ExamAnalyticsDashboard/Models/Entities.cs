@@ -609,3 +609,18 @@ public class ImportBatchEntity
     [Column("sessions_imported")]
     public int SessionsImported { get; set; }
 }
+
+// ============================================================================
+// 6. Siêu dữ liệu ứng dụng (app_metadata)
+// ============================================================================
+
+[Table("app_metadata")]
+public class AppMetadataEntity
+{
+    [Key]
+    [Column("key")]
+    public string Key { get; set; } = "";
+
+    [Column("value")]
+    public string Value { get; set; } = "";
+}

@@ -96,8 +96,33 @@ public class DashboardController : Controller
         }
         else
         {
+            string? autoBackupFileName = null;
+            if (replaceExisting && System.IO.File.Exists(_paths.DatabasePath))
+            {
+                try
+                {
+                    var dbInfo = new FileInfo(_paths.DatabasePath);
+                    var hasExistingData = dbInfo.Length > 0 &&
+                        (await _db.Students.AnyAsync() || await _db.Exams.AnyAsync() || await _db.Submissions.AnyAsync());
+                    if (hasExistingData)
+                    {
+                        var backupPath = _backup.CreateBackup();
+                        autoBackupFileName = Path.GetFileName(backupPath);
+                    }
+                }
+                catch
+                {
+                    // Bỏ qua an toàn nếu CSDL còn trống/mới tạo hoặc chưa sẵn sàng sao lưu
+                }
+            }
+
             await using var stream = excelFile.OpenReadStream();
             result = await _importer.ImportWorkbookAsync(stream, excelFile.FileName, replaceExisting);
+
+            if (result.Success && !string.IsNullOrWhiteSpace(autoBackupFileName))
+            {
+                result.Message = $"{result.Message} Hệ thống đã tự tạo bản sao lưu trước khi thay thế: {autoBackupFileName}.";
+            }
         }
 
         var vm = await BuildImportPageViewModelAsync(result, null);
@@ -185,10 +210,18 @@ public class DashboardController : Controller
     [ValidateAntiForgeryToken]
     public IActionResult RestoreBackup(string backupFileName)
     {
-        var ok = _backup.RestoreBackup(backupFileName);
-        var msg = ok
-            ? $"Đã khôi phục dữ liệu từ bản sao lưu '{Path.GetFileName(backupFileName)}'."
-            : $"Không tìm thấy bản sao lưu '{Path.GetFileName(backupFileName)}'.";
+        string msg;
+        try
+        {
+            var ok = _backup.RestoreBackup(backupFileName);
+            msg = ok
+                ? $"Đã khôi phục dữ liệu từ bản sao lưu '{Path.GetFileName(backupFileName)}' (hệ thống đã tự tạo bản sao lưu an toàn trước khi khôi phục)."
+                : $"Không tìm thấy bản sao lưu '{Path.GetFileName(backupFileName)}'.";
+        }
+        catch (InvalidOperationException ex)
+        {
+            msg = $"Không tìm thấy hoặc không thể khôi phục bản sao lưu '{Path.GetFileName(backupFileName)}': {ex.Message}";
+        }
         return RedirectToAction(nameof(Backup), new { backupMessage = msg });
     }
 

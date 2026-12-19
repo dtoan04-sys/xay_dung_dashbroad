@@ -25,6 +25,7 @@ public class AppDbContext : DbContext
     public DbSet<ExamMatrixEntity> ExamMatrices => Set<ExamMatrixEntity>();
     public DbSet<SubmissionAnswerItemEntity> SubmissionAnswerItems => Set<SubmissionAnswerItemEntity>();
     public DbSet<InProgressSessionEntity> InProgressSessions => Set<InProgressSessionEntity>();
+    public DbSet<AppMetadataEntity> AppMetadata => Set<AppMetadataEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

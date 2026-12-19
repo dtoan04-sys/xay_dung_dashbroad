@@ -43,11 +43,59 @@ public sealed class TestDatabaseScope : IDisposable
 
     public ExcelImportService CreateImportService(AppDbContext db) => new(db, Pseudonymizer);
 
+    public ExcelImportService CreateImportService(AppDbContext db, PseudonymizerService pseudonymizer)
+        => new(db, pseudonymizer);
+
     public AnalyticsService CreateAnalyticsService(AppDbContext db) => new(db);
 
     public void Dispose()
     {
         _connection.Dispose();
+        try
+        {
+            if (Directory.Exists(TempDirectory))
+                Directory.Delete(TempDirectory, recursive: true);
+        }
+        catch
+        {
+            // Ignore transient temp cleanup issues on Windows
+        }
+    }
+}
+
+/// <summary>
+/// Provides an isolated file-backed SQLite database (analytics.db + backups/ + hmac.key)
+/// in a temporary directory for testing SqliteBackupService, AppLockService, and DPAPI key persistence.
+/// </summary>
+public sealed class FileDatabaseScope : IDisposable
+{
+    private readonly DbContextOptions<AppDbContext> _options;
+    public string TempDirectory { get; }
+    public AppStoragePaths StoragePaths { get; }
+
+    public FileDatabaseScope()
+    {
+        TempDirectory = Path.Combine(
+            Path.GetTempPath(),
+            "edulens_file_tests_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(TempDirectory);
+
+        StoragePaths = new AppStoragePaths(TempDirectory);
+        _options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite(StoragePaths.ConnectionString)
+            .Options;
+
+        using var db = CreateContext();
+        db.Database.EnsureCreated();
+    }
+
+    public AppDbContext CreateContext() => new(_options);
+
+    public SqliteBackupService CreateBackupService() => new(StoragePaths);
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
         try
         {
             if (Directory.Exists(TempDirectory))

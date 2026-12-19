@@ -15,6 +15,8 @@ public class ExcelImportService
     private readonly AppDbContext _db;
     private readonly PseudonymizerService _pseudonymizer;
 
+    private const string HmacKeyFingerprintMetadataKey = "hmac_key_fingerprint";
+
     private static readonly Regex RxQuestionHeader = new(@"^Câu\s+(\d+)\.\s*(.*)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex RxCognitiveTag = new(@"^\[([A-Za-z0-9]+)\]\s*(.*)$", RegexOptions.Compiled);
     private static readonly Regex RxMcOption = new(@"^(\*)?([A-D])\.\s*(.*)$", RegexOptions.Compiled);
@@ -22,6 +24,20 @@ public class ExcelImportService
     private static readonly Regex RxTfAnswerPair = new(@"([a-dA-D])\)\s*(Đúng|Sai|Dung|True|False|Đ|S)\b", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex RxTfLine = new(@"^([a-dA-D])\)\s*(.*)$", RegexOptions.Compiled);
     private static readonly Regex RxWhitespace = new(@"\s+", RegexOptions.Compiled);
+    private static readonly Regex RxOptionLabelPrefix = new(@"^(?:\*)?(?:[A-Da-d])[\.\)]\s+(?=\S)", RegexOptions.Compiled);
+    private static readonly Regex RxMcOptionLabelPrefix = new(@"^(?:\*)?[A-D]\.\s+(?=\S)", RegexOptions.Compiled);
+
+    private static readonly HashSet<string> AllowedSessionStateKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "q", "ans", "idx", "step", "time", "left", "savedAt", "mode"
+    };
+
+    private static readonly HashSet<string> BlockedPiiJsonKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "name", "hoten", "fullname", "student", "studentname", "studentcode",
+        "mahs", "mahocsinh", "code", "email", "lop", "classcode", "class",
+        "phone", "sdt", "dob", "ngaysinh", "cccd", "cmnd"
+    };
 
     private sealed record ExamScoringConfig(double McPts, double TfPts, double ShortPts);
 
@@ -40,6 +56,19 @@ public class ExcelImportService
     public async Task<ExcelImportResult> ImportWorkbookAsync(Stream excelStream, string fileName, bool replaceExisting = false)
     {
         var result = new ExcelImportResult { FileName = Path.GetFileName(fileName) };
+
+        // Kiểm tra bảo vệ dấu vân tay khóa HMAC trước khi nhập tăng dần (không thay thế toàn bộ)
+        if (!replaceExisting)
+        {
+            var keyGuardError = await ValidateHmacKeyForIncrementalImportAsync();
+            if (keyGuardError is not null)
+            {
+                result.Success = false;
+                result.Message = keyGuardError.Value.Summary;
+                result.Errors.Add(keyGuardError.Value.Detail);
+                return result;
+            }
+        }
 
         // Đọc toàn bộ vào RAM để không ghi file tạm chứa dữ liệu định danh xuống đĩa
         using var memory = new MemoryStream();
@@ -86,6 +115,13 @@ public class ExcelImportService
                 result.Success = false;
                 result.Message = "Workbook thiếu các tab bắt buộc. Dữ liệu hiện có trong hệ thống vẫn được giữ nguyên.";
                 return result;
+            }
+
+            // Nếu giáo viên chọn thay thế toàn bộ dữ liệu cũ trong khi hmac.key cũ không đọc được,
+            // tạo mới và lưu khóa DPAPI hợp lệ TRƯỚC khi giả danh hóa dữ liệu mới.
+            if (replaceExisting && _pseudonymizer.IsKeyUnreadable)
+            {
+                _pseudonymizer.RegenerateAndSaveKey();
             }
 
             if (wsBaiLam is null)
@@ -194,7 +230,21 @@ public class ExcelImportService
                     await _db.QuestionBanks.ExecuteDeleteAsync();
                     _db.ChangeTracker.Clear();
                 }
-                else if (submissionsToUpsert.Count > 0)
+                else
+                {
+                    // Kiểm tra lại dấu vân tay khóa HMAC bên trong transaction trước khi ghi
+                    var txKeyGuardError = await ValidateHmacKeyForIncrementalImportAsync();
+                    if (txKeyGuardError is not null)
+                    {
+                        await tx.RollbackAsync();
+                        result.Success = false;
+                        result.Message = txKeyGuardError.Value.Summary;
+                        result.Errors.Add(txKeyGuardError.Value.Detail);
+                        return result;
+                    }
+                }
+
+                if (!replaceExisting && submissionsToUpsert.Count > 0)
                 {
                     // Kiểm tra xung đột lượt nộp chính thức với CSDL hiện có trước khi ghi (chống trùng lặp khi nhập tăng dần)
                     var incomingOfficials = submissionsToUpsert.Values
@@ -636,6 +686,24 @@ public class ExcelImportService
                         ? string.Join(" | ", result.SourceLimitations)
                         : null
                 });
+
+                // 10n. Lưu/cập nhật dấu vân tay khóa HMAC vào app_metadata
+                if (!string.IsNullOrWhiteSpace(_pseudonymizer.KeyFingerprint))
+                {
+                    var existingMeta = await _db.AppMetadata.FindAsync(HmacKeyFingerprintMetadataKey);
+                    if (existingMeta is null)
+                    {
+                        _db.AppMetadata.Add(new AppMetadataEntity
+                        {
+                            Key = HmacKeyFingerprintMetadataKey,
+                            Value = _pseudonymizer.KeyFingerprint
+                        });
+                    }
+                    else
+                    {
+                        existingMeta.Value = _pseudonymizer.KeyFingerprint;
+                    }
+                }
 
                 await _db.SaveChangesAsync();
                 await tx.CommitAsync();
@@ -1550,10 +1618,11 @@ public class ExcelImportService
             var sessionKey = $"{examCode}|{classCode}|{pseudoId}";
             var subCode = NullIfWhiteSpace(colSubCode.HasValue ? GetCellText(ws.Cell(r, colSubCode.Value)) : null);
             var rawStateJson = NullIfWhiteSpace(colRawJson.HasValue ? GetCellText(ws.Cell(r, colRawJson.Value)) : null);
+            var sanitizedStateJson = SanitizeInProgressStateJson(rawStateJson);
 
-            if (!string.IsNullOrWhiteSpace(subCode) && !string.IsNullOrWhiteSpace(rawStateJson))
+            if (!string.IsNullOrWhiteSpace(subCode) && !string.IsNullOrWhiteSpace(sanitizedStateJson))
             {
-                var qIndices = ExtractQuestionIndicesFromSessionJson(rawStateJson);
+                var qIndices = ExtractQuestionIndicesFromSessionJson(sanitizedStateJson);
                 if (qIndices is { Length: > 0 })
                     sessionQuestionIndices[subCode] = qIndices;
             }
@@ -1585,8 +1654,92 @@ public class ExcelImportService
                 AllowResume = NullIfWhiteSpace(colAllowResume.HasValue ? GetCellText(ws.Cell(r, colAllowResume.Value)) : null),
                 AllowUntil = allowUntil,
                 ExtraMinutes = extraMinutes,
-                RawStateJson = rawStateJson
+                RawStateJson = sanitizedStateJson
             };
+        }
+    }
+
+    private static string? SanitizeInProgressStateJson(string? rawStateJson)
+    {
+        if (string.IsNullOrWhiteSpace(rawStateJson))
+            return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(rawStateJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return null;
+
+            var keptProperties = new List<JsonProperty>();
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (!AllowedSessionStateKeys.Contains(prop.Name))
+                    continue;
+                if (prop.Value.ValueKind == JsonValueKind.Undefined)
+                    continue;
+                keptProperties.Add(prop);
+            }
+
+            if (keptProperties.Count == 0)
+                return null;
+
+            using var buffer = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(buffer))
+            {
+                writer.WriteStartObject();
+                foreach (var prop in keptProperties)
+                {
+                    writer.WritePropertyName(prop.Name);
+                    WriteSanitizedJsonElement(writer, prop.Value);
+                }
+                writer.WriteEndObject();
+            }
+
+            return Encoding.UTF8.GetString(buffer.ToArray());
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static void WriteSanitizedJsonElement(Utf8JsonWriter writer, JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                writer.WriteStartObject();
+                foreach (var child in element.EnumerateObject())
+                {
+                    var normKey = NormalizeHeader(child.Name);
+                    if (BlockedPiiJsonKeys.Contains(child.Name) || BlockedPiiJsonKeys.Contains(normKey))
+                        continue;
+                    writer.WritePropertyName(child.Name);
+                    WriteSanitizedJsonElement(writer, child.Value);
+                }
+                writer.WriteEndObject();
+                break;
+
+            case JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (var item in element.EnumerateArray())
+                {
+                    WriteSanitizedJsonElement(writer, item);
+                }
+                writer.WriteEndArray();
+                break;
+
+            case JsonValueKind.String:
+            case JsonValueKind.Number:
+            case JsonValueKind.True:
+            case JsonValueKind.False:
+            case JsonValueKind.Null:
+                element.WriteTo(writer);
+                break;
+
+            default:
+                writer.WriteNullValue();
+                break;
         }
     }
 
@@ -1918,6 +2071,8 @@ public class ExcelImportService
             result.SourceLimitations.Add("Tab 'BaiLam' chưa có cột 'DiemToiDa': Hệ thống tạm suy diễn điểm tối đa của mỗi câu theo dạng câu hoặc mặc định 1,0.");
 
         var usedPositionalFallbackExams = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var collisionCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var collisionMeta = new Dictionary<string, (string ExamCode, string BaseCode, string DisambiguatedCode)>(StringComparer.OrdinalIgnoreCase);
         var lastRow = ws.LastRowUsed()?.RowNumber() ?? 1;
         for (int r = 2; r <= lastRow; r++)
         {
@@ -1941,6 +2096,8 @@ public class ExcelImportService
                 order = (int)Math.Round(ordD);
 
             var content = NullIfWhiteSpace(colContent.HasValue ? GetCellText(ws.Cell(r, colContent.Value)) : null);
+            var optionsText = NullIfWhiteSpace(colOptions.HasValue ? GetCellText(ws.Cell(r, colOptions.Value)) : null);
+            var correctAns = NullIfWhiteSpace(colCorrectAns.HasValue ? GetCellText(ws.Cell(r, colCorrectAns.Value)) : null);
 
             // Map bank_question_index from BaiDangLam's "q" array if available
             int? bankQuestionIndex = null;
@@ -1965,7 +2122,7 @@ public class ExcelImportService
                 }
                 else if (!string.IsNullOrWhiteSpace(content))
                 {
-                    qCode = $"{submission.ExamCode}-Q{ComputeStemHash8(content)}";
+                    qCode = $"{submission.ExamCode}-Q{ComputeQuestionContentHash8(content, optionsText, correctAns)}";
                 }
                 else
                 {
@@ -1983,8 +2140,6 @@ public class ExcelImportService
             var qType = NullIfWhiteSpace(colQType.HasValue ? GetCellText(ws.Cell(r, colQType.Value)) : null);
             var cogLevel = NullIfWhiteSpace(colCogLevel.HasValue ? GetCellText(ws.Cell(r, colCogLevel.Value)) : null);
             var topic = NullIfWhiteSpace(colTopic.HasValue ? GetCellText(ws.Cell(r, colTopic.Value)) : null);
-            var optionsText = NullIfWhiteSpace(colOptions.HasValue ? GetCellText(ws.Cell(r, colOptions.Value)) : null);
-            var correctAns = NullIfWhiteSpace(colCorrectAns.HasValue ? GetCellText(ws.Cell(r, colCorrectAns.Value)) : null);
             var studentChoice = NullIfWhiteSpace(colStudentChoice.HasValue ? GetCellText(ws.Cell(r, colStudentChoice.Value)) : null);
 
             double maxQ = 1.0;
@@ -2040,7 +2195,32 @@ public class ExcelImportService
 
             var isBinary = Math.Abs(earned) < 1e-9 || Math.Abs(earned - maxQ) < 1e-9;
 
+            var baseQCode = qCode;
             var key = $"{subCode}|{qCode}|{qVer}";
+            if (answers.TryGetValue(key, out var existingAns) &&
+                (existingAns.DisplayOrder != order || order == 0))
+            {
+                int collisionIndex = 2;
+                string candidateCode;
+                string candidateKey;
+                do
+                {
+                    candidateCode = $"{baseQCode}-D{collisionIndex}";
+                    candidateKey = $"{subCode}|{candidateCode}|{qVer}";
+                    collisionIndex++;
+                } while (answers.ContainsKey(candidateKey));
+
+                qCode = candidateCode;
+                key = candidateKey;
+
+                var warnKey = $"{submission.ExamCode}|{baseQCode}|{qCode}";
+                collisionCounts[warnKey] = collisionCounts.GetValueOrDefault(warnKey) + 1;
+                if (!collisionMeta.ContainsKey(warnKey))
+                {
+                    collisionMeta[warnKey] = (submission.ExamCode, baseQCode, qCode);
+                }
+            }
+
             answers[key] = new SubmissionAnswerEntity
             {
                 SubmissionCode = subCode,
@@ -2072,6 +2252,14 @@ public class ExcelImportService
             }
         }
 
+        foreach (var kv in collisionMeta)
+        {
+            var (examCode, baseCode, disambiguatedCode) = kv.Value;
+            var affectedCount = collisionCounts[kv.Key];
+            result.Warnings.Add(
+                $"Tab '{ws.Name}': Đề '{examCode}' có câu hỏi trùng mã '{baseCode}' ở hai vị trí khác nhau trong cùng một lượt làm (gặp ở {affectedCount} lượt nộp); hệ thống đã tự tách mã thành '{disambiguatedCode}' để không ghi đè/mất câu hỏi.");
+        }
+
         if (usedPositionalFallbackExams.Count > 0)
         {
             var examList = string.Join(", ", usedPositionalFallbackExams.OrderBy(x => x, StringComparer.OrdinalIgnoreCase));
@@ -2080,13 +2268,112 @@ public class ExcelImportService
         }
     }
 
-    private static string ComputeStemHash8(string questionContent)
+    private static string ComputeQuestionContentHash8(string questionContent, string? optionsText, string? correctAnswer)
     {
-        var normalized = RxWhitespace.Replace(
-            questionContent.Trim().Normalize(NormalizationForm.FormC).ToLowerInvariant(),
-            " ");
-        var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
+        var normalizedStem = NormalizeQuestionText(questionContent);
+        var normalizedOptions = NormalizeOptionsForHash(optionsText);
+
+        string payload;
+        if (!string.IsNullOrEmpty(normalizedOptions))
+        {
+            payload = $"{normalizedStem}\u001F{normalizedOptions}";
+        }
+        else
+        {
+            var normalizedAnswer = NormalizeAnswerForHash(correctAnswer);
+            payload = string.IsNullOrEmpty(normalizedAnswer)
+                ? normalizedStem
+                : $"{normalizedStem}\u001F{normalizedAnswer}";
+        }
+
+        var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(payload));
         return Convert.ToHexString(hashBytes, 0, 4);
+    }
+
+    private static string NormalizeQuestionText(string text)
+    {
+        return RxWhitespace.Replace(
+            text.Trim().Normalize(NormalizationForm.FormC).ToLowerInvariant(),
+            " ");
+    }
+
+    private static string NormalizeOptionsForHash(string? optionsText)
+    {
+        if (string.IsNullOrWhiteSpace(optionsText))
+            return "";
+
+        var rawLines = optionsText.Replace("\r\n", "\n").Split('\n');
+        var normalizedLines = new List<string>(rawLines.Length);
+        foreach (var rawLine in rawLines)
+        {
+            var trimmed = rawLine.Trim();
+            if (string.IsNullOrEmpty(trimmed))
+                continue;
+
+            var stripped = RxOptionLabelPrefix.Replace(trimmed, "");
+            var norm = NormalizeQuestionText(string.IsNullOrWhiteSpace(stripped) ? trimmed : stripped);
+            if (!string.IsNullOrEmpty(norm))
+                normalizedLines.Add(norm);
+        }
+
+        if (normalizedLines.Count == 0)
+            return "";
+
+        normalizedLines.Sort(StringComparer.Ordinal);
+        return string.Join("\n", normalizedLines);
+    }
+
+    private static string NormalizeAnswerForHash(string? correctAnswer)
+    {
+        if (string.IsNullOrWhiteSpace(correctAnswer))
+            return "";
+
+        var trimmed = correctAnswer.Trim();
+        var stripped = RxMcOptionLabelPrefix.Replace(trimmed, "");
+        return NormalizeQuestionText(string.IsNullOrWhiteSpace(stripped) ? trimmed : stripped);
+    }
+
+    private async Task<(string Summary, string Detail)?> ValidateHmacKeyForIncrementalImportAsync()
+    {
+        if (_pseudonymizer.IsKeyUnreadable)
+        {
+            return (
+                "Không thể giải mã tệp khóa ẩn danh 'hmac.key' hiện có.",
+                "Tệp khóa ẩn danh 'hmac.key' bị hỏng hoặc được sao chép từ tài khoản Windows / máy tính khác nên không thể nhập tăng dần. Cách sửa: Khôi phục tệp 'hmac.key' gốc đúng tài khoản Windows đã tạo CSDL, hoặc tích chọn 'Thay thế toàn bộ dữ liệu cũ trước khi nhập' để tạo khóa mới sạch và đồng bộ lại dữ liệu."
+            );
+        }
+
+        var hasExistingData = await _db.Students.AnyAsync() || await _db.Submissions.AnyAsync();
+        if (!hasExistingData)
+            return null;
+
+        var storedMeta = await _db.AppMetadata
+            .AsNoTracking()
+            .FirstOrDefaultAsync(m => m.Key == HmacKeyFingerprintMetadataKey);
+        var storedFingerprint = storedMeta?.Value?.Trim();
+
+        if (string.IsNullOrEmpty(storedFingerprint))
+        {
+            if (_pseudonymizer.KeyWasNewlyCreated)
+            {
+                return (
+                    "Tệp khóa ẩn danh 'hmac.key' bị thiếu và vừa được tạo mới, không khớp với CSDL hiện có.",
+                    "CSDL hiện đã có dữ liệu học sinh giả danh nhưng tệp 'hmac.key' không tồn tại trước đó nên không thể nhập tăng dần (sẽ làm lệch mã giả danh của cùng một học sinh). Cách sửa: Khôi phục tệp 'hmac.key' gốc vào thư mục dữ liệu, hoặc tích chọn 'Thay thế toàn bộ dữ liệu cũ trước khi nhập' để tạo lại toàn bộ CSDL theo khóa mới."
+                );
+            }
+
+            return null;
+        }
+
+        if (!string.Equals(storedFingerprint, _pseudonymizer.KeyFingerprint, StringComparison.OrdinalIgnoreCase))
+        {
+            return (
+                "Khóa ẩn danh 'hmac.key' hiện tại không khớp với cơ sở dữ liệu đang mở.",
+                "Dấu vân tay của tệp 'hmac.key' hiện tại khác với khóa đã dùng để giả danh học sinh trong CSDL hiện có. Nhập tăng dần sẽ gây lệch danh tính học sinh. Cách sửa: Khôi phục đúng tệp 'hmac.key' gốc, hoặc tích chọn 'Thay thế toàn bộ dữ liệu cũ trước khi nhập' để đồng bộ lại toàn bộ dữ liệu bằng khóa hiện tại."
+            );
+        }
+
+        return null;
     }
 
     private static List<SubmissionAnswerItemEntity> ParseTrueFalseAnswerItems(

@@ -86,6 +86,57 @@ public class Program
             app.UseExceptionHandler("/Home/Error");
         }
 
+        // Middleware bảo vệ loopback Origin và ngăn trình duyệt/WebView2 lưu cache trang điểm học sinh
+        app.Use(async (context, next) =>
+        {
+            var method = context.Request.Method;
+            var isStateChanging =
+                HttpMethods.IsPost(method) ||
+                HttpMethods.IsPut(method) ||
+                HttpMethods.IsDelete(method) ||
+                HttpMethods.IsPatch(method);
+
+            if (isStateChanging && context.Request.Headers.TryGetValue("Origin", out var originValues))
+            {
+                var originHeader = originValues.ToString().Trim();
+                if (!string.IsNullOrEmpty(originHeader))
+                {
+                    var isAllowedOrigin =
+                        Uri.TryCreate(originHeader, UriKind.Absolute, out var originUri) &&
+                        (originUri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+                         originUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) &&
+                        (originUri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+                         originUri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase));
+
+                    if (!isAllowedOrigin)
+                    {
+                        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                        return;
+                    }
+                }
+            }
+
+            var path = context.Request.Path;
+            var isStaticPath =
+                path.StartsWithSegments("/css", StringComparison.OrdinalIgnoreCase) ||
+                path.StartsWithSegments("/js", StringComparison.OrdinalIgnoreCase) ||
+                path.StartsWithSegments("/lib", StringComparison.OrdinalIgnoreCase) ||
+                path.StartsWithSegments("/app-icon.png", StringComparison.OrdinalIgnoreCase) ||
+                path.StartsWithSegments("/favicon.ico", StringComparison.OrdinalIgnoreCase);
+
+            if (!isStaticPath)
+            {
+                context.Response.OnStarting(() =>
+                {
+                    context.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+                    context.Response.Headers.Pragma = "no-cache";
+                    return Task.CompletedTask;
+                });
+            }
+
+            await next();
+        });
+
         app.UseStaticFiles();
         app.Use(async (context, next) =>
         {
@@ -220,6 +271,7 @@ public class Program
         if (checkStatus == SchemaCheckStatus.Compatible)
         {
             EnsureOfficialSubmissionUniqueIndex(storagePaths.DatabasePath, logger);
+            EnsureAppMetadataTable(storagePaths.DatabasePath, logger);
             return;
         }
 
@@ -402,6 +454,34 @@ public class Program
             logger?.LogWarning(
                 ex,
                 "Lỗi I/O tạm thời khi áp dụng chỉ mục ix_submissions_official_unique tại {Path}.",
+                databasePath);
+        }
+    }
+
+    private static void EnsureAppMetadataTable(string databasePath, ILogger? logger)
+    {
+        try
+        {
+            var csb = new SqliteConnectionStringBuilder
+            {
+                DataSource = databasePath,
+                Mode = SqliteOpenMode.ReadWrite,
+                Pooling = false,
+                DefaultTimeout = 5
+            };
+
+            using var conn = new SqliteConnection(csb.ToString());
+            conn.Open();
+
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "CREATE TABLE IF NOT EXISTS app_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);";
+            cmd.ExecuteNonQuery();
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            logger?.LogWarning(
+                ex,
+                "Không thể tạo bảng app_metadata trên CSDL hiện có tại {Path}.",
                 databasePath);
         }
     }

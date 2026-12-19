@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ExamAnalyticsDashboard.Models;
 using ExamAnalyticsDashboard.Tests.TestHelpers;
 using Microsoft.EntityFrameworkCore;
@@ -6,8 +7,7 @@ namespace ExamAnalyticsDashboard.Tests;
 
 public class ExcelImportServiceTests
 {
-    private const string RealSampleWorkbookPath =
-        @"e:\CNTT\THUC_TAP\output\DuLieuMau_Chuan1.12.0_5Lop_3Khoi_5De.xlsx";
+    private const string SampleWorkbookFileName = "DuLieuMau_Chuan1.12.0_5Lop_3Khoi_5De.xlsx";
 
     [Fact]
     public async Task Import_ValidZeroScore_PreservedAsValidCountAndValidZeroCount()
@@ -768,24 +768,370 @@ public class ExcelImportServiceTests
     }
 
     [Fact]
+    public async Task Import_SameStemDifferentOptionsWithoutMaCau_CreatesDistinctQuestionCodesAndAnalyzesBoth()
+    {
+        using var scope = new TestDatabaseScope();
+
+        const string sharedStem = "Chọn biểu thức bằng 4.";
+        const string optionsQ1 = "A. 2 + 2\nB. 1 + 1";
+        const string optionsQ2 = "A. 3 + 3\nB. 2 × 2";
+
+        // No MaCau column and no BaiDangLam sheet — must differentiate identical stems by options
+        using var wbStream = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop", new[] { "MaLop", "MaHS", "STT" }, new object?[][]
+            {
+                new object?[] { "10A1", "HS001", 1 },
+                new object?[] { "10A1", "HS002", 2 },
+                new object?[] { "10A1", "HS003", 3 },
+                new object?[] { "10A1", "HS004", 4 }
+            })
+            .AddSheet("DanhSachBai", new[] { "MaDe", "TenDe", "Lop", "Mon", "ThangDiem", "NgayThi" }, new object?[][]
+            {
+                new object?[] { "KT-STEM", "Đề trùng nội dung câu hỏi", "10A1", "Toán 10", 10, "2026-10-05" }
+            })
+            .AddSheet("KetQua", new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "TrangThai" }, new object?[][]
+            {
+                new object?[] { "SUB-1", "KT-STEM", "10A1", "HS001", 10.0, "VALID" },
+                new object?[] { "SUB-2", "KT-STEM", "10A1", "HS002", 5.0, "VALID" },
+                new object?[] { "SUB-3", "KT-STEM", "10A1", "HS003", 5.0, "VALID" },
+                new object?[] { "SUB-4", "KT-STEM", "10A1", "HS004", 0.0, "VALID" }
+            })
+            .AddSheet("BaiLam",
+                new[] { "Mã bài", "Câu", "Nội dung câu", "Phương án / Các ý", "Đáp án đúng", "Học sinh chọn", "Điểm câu", "DiemToiDa" },
+                new object?[][]
+                {
+                    // SUB-1: Q1 at pos 1, Q2 at pos 2
+                    new object?[] { "SUB-1", 1, sharedStem, optionsQ1, "A. 2 + 2", "A. 2 + 2", 1.0, 1.0 },
+                    new object?[] { "SUB-1", 2, sharedStem, optionsQ2, "B. 2 × 2", "B. 2 × 2", 1.0, 1.0 },
+                    // SUB-2 (shuffled positions): Q2 at pos 1, Q1 at pos 2
+                    new object?[] { "SUB-2", 1, sharedStem, optionsQ2, "B. 2 × 2", "A. 3 + 3", 0.0, 1.0 },
+                    new object?[] { "SUB-2", 2, sharedStem, optionsQ1, "A. 2 + 2", "A. 2 + 2", 1.0, 1.0 },
+                    // SUB-3: Q1 at pos 1, Q2 at pos 2
+                    new object?[] { "SUB-3", 1, sharedStem, optionsQ1, "A. 2 + 2", "A. 2 + 2", 1.0, 1.0 },
+                    new object?[] { "SUB-3", 2, sharedStem, optionsQ2, "B. 2 × 2", "A. 3 + 3", 0.0, 1.0 },
+                    // SUB-4 (shuffled positions): Q2 at pos 1, Q1 at pos 2
+                    new object?[] { "SUB-4", 1, sharedStem, optionsQ2, "B. 2 × 2", "A. 3 + 3", 0.0, 1.0 },
+                    new object?[] { "SUB-4", 2, sharedStem, optionsQ1, "A. 2 + 2", "B. 1 + 1", 0.0, 1.0 }
+                })
+            .ToMemoryStream();
+
+        using (var db = scope.CreateContext())
+        {
+            var result = await scope.CreateImportService(db).ImportWorkbookAsync(wbStream, "same_stem_diff_options.xlsx");
+            Assert.True(result.Success, string.Join(" | ", result.Errors));
+            // 4 students x 2 questions = 8 rows; 0 overwritten!
+            Assert.Equal(8, result.AnswersUpserted);
+        }
+
+        using (var verifyDb = scope.CreateContext())
+        {
+            var answers = await verifyDb.SubmissionAnswers.ToListAsync();
+            Assert.Equal(8, answers.Count);
+
+            var distinctCodes = answers.Select(a => a.QuestionCode).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            Assert.Equal(2, distinctCodes.Count);
+
+            var sub1Pos1 = answers.Single(a => a.SubmissionCode == "SUB-1" && a.DisplayOrder == 1);
+            var sub1Pos2 = answers.Single(a => a.SubmissionCode == "SUB-1" && a.DisplayOrder == 2);
+            var sub2Pos1 = answers.Single(a => a.SubmissionCode == "SUB-2" && a.DisplayOrder == 1);
+            var sub2Pos2 = answers.Single(a => a.SubmissionCode == "SUB-2" && a.DisplayOrder == 2);
+
+            // Different options with identical stem -> MUST get 2 distinct QuestionCodes
+            Assert.NotEqual(sub1Pos1.QuestionCode, sub1Pos2.QuestionCode);
+            // Shuffled student with matching options -> MUST align to the same QuestionCode
+            Assert.Equal(sub1Pos1.QuestionCode, sub2Pos2.QuestionCode);
+            Assert.Equal(sub1Pos2.QuestionCode, sub2Pos1.QuestionCode);
+
+            // Item analysis MUST return 2 distinct analyzed questions
+            var itemVm = await scope.CreateAnalyticsService(verifyDb).GetItemAnalysisAsync("KT-STEM", "10A1", null);
+            Assert.Equal(2, itemVm.Questions.Count);
+            Assert.Equal(2, itemVm.Questions.Select(q => q.QuestionCode).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+            Assert.All(itemVm.Questions, q => Assert.Equal(4, q.AttemptCount));
+
+            var q1Row = itemVm.Questions.Single(q => q.QuestionCode == sub1Pos1.QuestionCode);
+            var q2Row = itemVm.Questions.Single(q => q.QuestionCode == sub1Pos2.QuestionCode);
+            Assert.Equal(0.75, q1Row.DifficultyIndex!.Value, 4); // 3/4 correct for A. 2 + 2
+            Assert.Equal(0.25, q2Row.DifficultyIndex!.Value, 4); // 1/4 correct for B. 2 × 2
+        }
+    }
+
+    [Fact]
+    public async Task Import_IdenticalStemAndOptionsInSameSubmissionWithoutMaCau_DisambiguatesWithWarningAndZeroOverwrites()
+    {
+        using var scope = new TestDatabaseScope();
+
+        const string identicalStem = "Chọn phương án đúng.";
+        const string identicalOptions = "A. Đúng\nB. Sai";
+
+        using var wbStream = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop", new[] { "MaLop", "MaHS", "STT" }, new object?[][]
+            {
+                new object?[] { "10A1", "HS001", 1 }
+            })
+            .AddSheet("DanhSachBai", new[] { "MaDe", "TenDe", "Lop", "Mon", "ThangDiem", "NgayThi" }, new object?[][]
+            {
+                new object?[] { "KT-COLLIDE", "Đề trùng hoàn toàn", "10A1", "Tin học 10", 10, "2026-10-05" }
+            })
+            .AddSheet("KetQua", new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "TrangThai" }, new object?[][]
+            {
+                new object?[] { "SUB-C1", "KT-COLLIDE", "10A1", "HS001", 5.0, "VALID" }
+            })
+            .AddSheet("BaiLam",
+                new[] { "Mã bài", "Câu", "Nội dung câu", "Phương án / Các ý", "Đáp án đúng", "Học sinh chọn", "Điểm câu", "DiemToiDa" },
+                new object?[][]
+                {
+                    new object?[] { "SUB-C1", 1, identicalStem, identicalOptions, "A. Đúng", "A. Đúng", 1.0, 1.0 },
+                    new object?[] { "SUB-C1", 2, identicalStem, identicalOptions, "A. Đúng", "B. Sai", 0.0, 1.0 }
+                })
+            .ToMemoryStream();
+
+        using (var db = scope.CreateContext())
+        {
+            var result = await scope.CreateImportService(db).ImportWorkbookAsync(wbStream, "identical_collision.xlsx");
+            Assert.True(result.Success, string.Join(" | ", result.Errors));
+            Assert.Equal(2, result.AnswersUpserted);
+            Assert.NotEmpty(result.Warnings);
+        }
+
+        using (var verifyDb = scope.CreateContext())
+        {
+            var answers = await verifyDb.SubmissionAnswers.OrderBy(a => a.DisplayOrder).ToListAsync();
+            Assert.Equal(2, answers.Count);
+            Assert.NotEqual(answers[0].QuestionCode, answers[1].QuestionCode);
+        }
+    }
+
+    [Fact]
+    public async Task Import_InProgressSessions_RawStateJson_SanitizesPiiAndRetainsProgressFields()
+    {
+        using var scope = new TestDatabaseScope();
+
+        const string rawJsonWithPii =
+            """{"q":[0,1],"ans":[2,1],"name":"Nguyen Van A","maHs":"HS001","email":"a@school.vn"}""";
+        const string malformedJson = "{broken json";
+
+        using var wbStream = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop", new[] { "MaLop", "MaHS", "STT" }, new object?[][]
+            {
+                new object?[] { "10A1", "HS001", 1 },
+                new object?[] { "10A1", "HS002", 2 }
+            })
+            .AddSheet("DanhSachBai", new[] { "MaDe", "TenDe", "Lop", "Mon", "ThangDiem", "NgayThi" }, new object?[][]
+            {
+                new object?[] { "KT01", "Kiểm tra TX1", "10A1", "Tin học 10", 10, "2026-10-01" }
+            })
+            .AddSheet("KetQua", new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "TrangThai" }, new object?[][]
+            {
+                new object?[] { "SUB-01", "KT01", "10A1", "HS001", 8.0, "VALID" }
+            })
+            .AddSheet("BaiDangLam",
+                new[] { "MaDe", "MaHS", "Lop", "Phien", "TrangThai", "BaiLamDoKhongSua" },
+                new object?[][]
+                {
+                    new object?[] { "KT01", "HS001", "10A1", "SUB-01", "DA_NOP", rawJsonWithPii },
+                    new object?[] { "KT01", "HS002", "10A1", "SUB-02", "DANG_LAM", malformedJson }
+                })
+            .ToMemoryStream();
+
+        using (var db = scope.CreateContext())
+        {
+            var result = await scope.CreateImportService(db).ImportWorkbookAsync(wbStream, "baidanglam_pii.xlsx");
+            Assert.True(result.Success, string.Join(" | ", result.Errors));
+        }
+
+        using (var verifyDb = scope.CreateContext())
+        {
+            var sessions = await verifyDb.InProgressSessions.ToListAsync();
+            Assert.Equal(2, sessions.Count);
+
+            var validSession = sessions.Single(s => s.SubmissionCode == "SUB-01");
+            Assert.False(string.IsNullOrWhiteSpace(validSession.RawStateJson));
+
+            // Must strip ALL plaintext PII
+            Assert.DoesNotContain("Nguyen Van A", validSession.RawStateJson!, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("HS001", validSession.RawStateJson!, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("a@school.vn", validSession.RawStateJson!, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("HS001", validSession.SessionKey, StringComparison.OrdinalIgnoreCase);
+            Assert.StartsWith("HS-", validSession.StudentPseudoId);
+
+            // Must retain structural progress fields "q" and "ans"
+            using var doc = JsonDocument.Parse(validSession.RawStateJson!);
+            var root = doc.RootElement;
+            Assert.True(root.TryGetProperty("q", out var qProp));
+            Assert.Equal(new[] { 0, 1 }, qProp.EnumerateArray().Select(e => e.GetInt32()).ToArray());
+
+            Assert.True(root.TryGetProperty("ans", out var ansProp));
+            Assert.Equal(new[] { 2, 1 }, ansProp.EnumerateArray().Select(e => e.GetInt32()).ToArray());
+
+            Assert.False(root.TryGetProperty("name", out _));
+            Assert.False(root.TryGetProperty("maHs", out _));
+            Assert.False(root.TryGetProperty("email", out _));
+
+            // Malformed JSON row must be sanitized to null rather than stored raw
+            var malformedSession = sessions.Single(s => s.SubmissionCode == "SUB-02");
+            Assert.Null(malformedSession.RawStateJson);
+        }
+    }
+
+    [Fact]
     public async Task Import_RealSampleWorkbook_1_12_0_SmokeTestAndFourWayPartitionInvariant()
     {
-        if (!File.Exists(RealSampleWorkbookPath))
-            return;
+        var samplePath = TryFindSampleWorkbookPath();
+        if (samplePath is not null)
+        {
+            await using var fs = File.OpenRead(samplePath);
+            await AssertSampleWorkbookSmokeAndPartitionInvariantAsync(fs, Path.GetFileName(samplePath));
+        }
+        else
+        {
+            await using var fallbackStream = BuildEquivalentSampleWorkbookStream();
+            await AssertSampleWorkbookSmokeAndPartitionInvariantAsync(fallbackStream, SampleWorkbookFileName);
+        }
+    }
 
+    [Fact]
+    public async Task Import_PortableInMemoryFallbackSampleWorkbook_5Classes3Grades5Exams_PassesSmokeAndPartitionInvariant()
+    {
+        // Always exercises the ClosedXML in-memory fallback workbook directly (guarantees CI/fresh-clone safety)
+        await using var fallbackStream = BuildEquivalentSampleWorkbookStream();
+        await AssertSampleWorkbookSmokeAndPartitionInvariantAsync(fallbackStream, SampleWorkbookFileName);
+    }
+
+    private static string? TryFindSampleWorkbookPath()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, "output", SampleWorkbookFileName);
+            if (File.Exists(candidate))
+                return candidate;
+            dir = dir.Parent;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Builds an equivalent 1.12.0 workbook in memory (5 classes across 3 grades, 5 exams,
+    /// 50 students, 240 submissions with valid/valid-zero/locked/not-submitted mixes)
+    /// so smoke tests run genuinely on any machine without depending on gitignored output/.
+    /// </summary>
+    private static MemoryStream BuildEquivalentSampleWorkbookStream()
+    {
+        string[] classes = { "10A1", "10A2", "11A1", "11A2", "12A1" }; // 5 classes across 3 grades (10, 11, 12)
+        string[] exams = { "KT01", "KT02", "KT03", "KT04", "KT05" };
+        var allClassList = string.Join(", ", classes);
+
+        var lopRows = new List<object?[]>();
+        foreach (var cls in classes)
+        {
+            for (int stt = 1; stt <= 10; stt++)
+            {
+                lopRows.Add(new object?[] { cls, stt, $"{cls}_HS{stt:D2}" });
+            }
+        }
+
+        var baiRows = new List<object?[]>();
+        for (int e = 0; e < exams.Length; e++)
+        {
+            var examDate = new DateTime(2026, 9, 10).AddDays(e * 14).ToString("yyyy-MM-dd");
+            baiRows.Add(new object?[]
+            {
+                exams[e],
+                $"Kiểm tra số {e + 1}",
+                allClassList,
+                "Tin học",
+                "Kiểm tra lấy điểm",
+                examDate
+            });
+        }
+
+        // 5 exams x 50 students = 250 pairs; omit 2 students per exam (10 total) => 240 submissions
+        var kqRows = new List<object?[]>();
+        var baiLamRows = new List<object?[]>();
+        int subSeq = 1;
+        for (int e = 0; e < exams.Length; e++)
+        {
+            var examCode = exams[e];
+            var submitTime = new DateTime(2026, 9, 10, 8, 15, 0).AddDays(e * 14).ToString("yyyy-MM-dd HH:mm");
+
+            for (int cIdx = 0; cIdx < classes.Length; cIdx++)
+            {
+                var cls = classes[cIdx];
+                for (int stt = 1; stt <= 10; stt++)
+                {
+                    // Skip 2 students per exam -> 48 submissions/exam x 5 exams = 240 submissions
+                    if (stt == 10 && (cIdx == 0 || cIdx == 4))
+                        continue;
+
+                    var studentCode = $"{cls}_HS{stt:D2}";
+                    var subCode = $"SUB-{subSeq:D4}";
+                    subSeq++;
+
+                    double score;
+                    string evalMode;
+                    if (cIdx == 2 && stt == 9 && e == 0)
+                    {
+                        score = 0.0;
+                        evalMode = "Kiểm tra - BỊ KHÓA 0 điểm (rời màn hình 3 lần)";
+                    }
+                    else if (cIdx == 1 && stt == 8 && e == 0)
+                    {
+                        score = 0.0; // Valid zero score
+                        evalMode = "Kiểm tra lấy điểm";
+                    }
+                    else
+                    {
+                        score = Math.Round(4.5 + ((stt + cIdx + e) % 11) * 0.5, 2);
+                        if (score > 10.0) score = 10.0;
+                        evalMode = "Kiểm tra lấy điểm";
+                    }
+
+                    kqRows.Add(new object?[]
+                    {
+                        subCode,
+                        examCode,
+                        cls,
+                        $"{cls}|{studentCode}",
+                        score,
+                        evalMode,
+                        submitTime
+                    });
+
+                    // Populate BaiLam answers for KT01
+                    if (e == 0)
+                    {
+                        var q1Earned = score >= 5.0 ? 0.5 : 0.0;
+                        var q2Earned = score >= 7.0 ? 0.5 : 0.0;
+                        baiLamRows.Add(new object?[] { subCode, 1, "Câu hỏi mẫu 1", "A. Đúng\nB. Sai", "A. Đúng", q1Earned > 0 ? "A. Đúng" : "B. Sai", q1Earned, 0.5 });
+                        baiLamRows.Add(new object?[] { subCode, 2, "Câu hỏi mẫu 2", "A. HTTP\nB. FTP", "A. HTTP", q2Earned > 0 ? "A. HTTP" : "B. FTP", q2Earned, 0.5 });
+                    }
+                }
+            }
+        }
+
+        return new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop", new[] { "Lớp", "STT", "Mã học sinh" }, lopRows)
+            .AddSheet("DanhSachBai", new[] { "Mã đề", "Tên bài", "Lớp", "Môn", "Loại", "Ngày tạo" }, baiRows)
+            .AddSheet("KetQua", new[] { "Mã bài", "Mã đề", "Lớp", "Mã học sinh", "Điểm (/10)", "Cách đánh giá", "Thời điểm nộp" }, kqRows)
+            .AddSheet("BaiLam", new[] { "Mã bài", "Câu", "Nội dung câu", "Phương án / Các ý", "Đáp án đúng", "Học sinh chọn", "Điểm câu", "DiemToiDa" }, baiLamRows)
+            .ToMemoryStream();
+    }
+
+    private static async Task AssertSampleWorkbookSmokeAndPartitionInvariantAsync(Stream workbookStream, string fileName)
+    {
         using var scope = new TestDatabaseScope();
 
         using (var db = scope.CreateContext())
-        await using (var fs = File.OpenRead(RealSampleWorkbookPath))
         {
             var result = await scope.CreateImportService(db)
-                .ImportWorkbookAsync(fs, Path.GetFileName(RealSampleWorkbookPath), replaceExisting: true);
+                .ImportWorkbookAsync(workbookStream, fileName, replaceExisting: true);
 
             Assert.True(result.Success, string.Join(" | ", result.Errors));
         }
 
         using (var verifyDb = scope.CreateContext())
         {
+            Assert.Equal(5, await verifyDb.Classes.CountAsync());
             Assert.Equal(5, await verifyDb.Exams.CountAsync());
             Assert.Equal(50, await verifyDb.Students.CountAsync());
             Assert.Equal(240, await verifyDb.Submissions.CountAsync());

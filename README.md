@@ -2,16 +2,22 @@
 
 **EduLens** là ứng dụng Windows Desktop chạy cục bộ **100% offline** (C# .NET 10 + WinForms WebView2 + SQLite), hỗ trợ giáo viên THPT phân tích kết quả kiểm tra xuất từ hệ thống **Bộ trắc nghiệm 1.12.0 (`.xlsx`)** mà không cần cài đặt máy chủ cơ sở dữ liệu hay gửi dữ liệu học sinh lên bên thứ ba.
 
-EduLens hỗ trợ cấu trúc dữ liệu Excel của Bộ trắc nghiệm 1.12.0, bao gồm các sheet nghiệp vụ bắt buộc (`DanhSachLop`, `DanhSachBai`, `KetQua`), các sheet mở rộng (`BaiLam`, `NganHangCauHoi`, `DacTa`, `MaTran`, `BaiDangLam`, `DanhSachGiaoBai`) và ngân hàng câu hỏi động `NH_*`. Dữ liệu sau xử lý được tổ chức thành 15 bảng nghiệp vụ trong SQLite.
+EduLens hỗ trợ cấu trúc dữ liệu Excel của Bộ trắc nghiệm 1.12.0, bao gồm các sheet nghiệp vụ bắt buộc (`DanhSachLop`, `DanhSachBai`, `KetQua`), các sheet mở rộng (`BaiLam`, `NganHangCauHoi`, `DacTa`, `MaTran`, `BaiDangLam`, `DanhSachGiaoBai`) và ngân hàng câu hỏi động `NH_*`. Dữ liệu sau xử lý được tổ chức thành 15 bảng nghiệp vụ (cùng bảng siêu dữ liệu `app_metadata`) trong SQLite.
 
 ---
 
 ## Quyền riêng tư, Bảo mật & Mô hình mối đe dọa
 
 - **Giả danh hóa (Pseudonymization — HMAC-SHA256 + Windows DPAPI):** Mã học sinh gốc được chuyển đổi một chiều ổn định thành mã giả danh (`HS-XXXXXXXXXXXX`) bằng `HMAC-SHA256` với khóa bí mật 256-bit cục bộ được bảo vệ qua **Windows DPAPI (`DataProtectionScope.CurrentUser`)** trước khi lưu vào SQLite. Họ tên, email và mã định danh gốc không được ghi vào cơ sở dữ liệu hay nhật ký ứng dụng.
-- **Mô hình mối đe dọa & Tuân thủ Nghị định 13/2023/NĐ-CP:** Đây là cơ chế **giả danh hóa (Pseudonymization)** — không phải ẩn danh tuyệt đối không thể đảo ngược — nhằm giảm thiểu rủi ro lộ lọt thông tin định danh cá nhân trong quá trình phân tích cục bộ và phù hợp định hướng bảo vệ dữ liệu cá nhân học sinh theo **Nghị định 13/2023/NĐ-CP**. Giáo viên chỉ có thể đối chiếu lại tên học sinh bằng `STT + Lớp` trên bảng `DanhSachLop` gốc của lớp; do đó người dùng vẫn cần bảo vệ tài khoản Windows và tệp Excel nguồn trên máy cá nhân.
+- **Bảo vệ dấu vân tay khóa HMAC (`app_metadata`):** Hệ thống lưu dấu vân tay khóa `hmac_key_fingerprint` trong bảng `app_metadata`. Nếu tệp `hmac.key` bị thiếu, không giải mã được (ví dụ khi sao chép sang tài khoản Windows hoặc máy tính khác) hoặc không khớp với dấu vân tay của CSDL hiện có, ứng dụng sẽ **chặn nhập tăng dần** để tránh làm sai lệch mã giả danh học sinh; giáo viên cần khôi phục đúng `hmac.key` gốc hoặc chọn *"Thay thế toàn bộ dữ liệu cũ trước khi nhập"* để tạo khóa mới đồng bộ.
+- **Làm sạch `raw_state_json` (sheet `BaiDangLam`):** Khi nhập trạng thái bài đang làm (`InProgressSessions`), dữ liệu `raw_state_json` không được lưu nguyên văn mà được lọc theo danh sách trắng (chỉ giữ các trường cấu trúc tiến độ làm bài như `q`, `ans`, `idx`, `step`, `time`, `left`, `savedAt`, `mode`), loại bỏ các trường định danh tiềm ẩn (như `name`, `hoTen`, `student`, `maHs`, `code`, `email`, `lop`); nếu chuỗi đầu vào không phải JSON hợp lệ sẽ được lưu là `null`.
+- **Mô hình mối đe dọa & Định hướng Nghị định 13/2023/NĐ-CP:** Đây là cơ chế **giả danh hóa (Pseudonymization)** — không phải ẩn danh tuyệt đối không thể đảo ngược — nhằm giảm thiểu rủi ro lộ lọt thông tin định danh cá nhân trong quá trình phân tích cục bộ và **phù hợp định hướng Nghị định 13/2023/NĐ-CP**. Vì `Lớp` và `STT` được giữ lại để giáo viên tra cứu nhanh trên lớp, **bất kỳ ai đồng thời sở hữu tệp `DanhSachLop` gốc đều có thể tái định danh học sinh mà không cần `hmac.key`**. Do đó, `analytics.db` (cùng tài khoản Windows và tệp Excel nguồn) phải được giới hạn chặt chẽ trên máy tính giáo viên do nhà trường ủy quyền.
 - **Xử lý tệp Excel tải lên:** Xử lý workbook trong bộ nhớ tại tầng nghiệp vụ và không chủ động lưu trữ lâu dài tệp Excel gốc sau khi nhập. *(Lưu ý kỹ thuật: tầng máy chủ HTTP cục bộ của ASP.NET Core có thể sử dụng bộ đệm tạm theo cơ chế tiêu chuẩn của nền tảng trong thời gian tiếp nhận tệp lớn.)*
-- **Chạy cục bộ & Khóa ứng dụng:** Ứng dụng chỉ lắng nghe trên địa chỉ loopback `127.0.0.1`, không truyền dữ liệu ra mạng, và tích hợp màn hình khóa bằng mã PIN (`PBKDF2-SHA256`) để hạn chế xem trái phép trên máy dùng chung.
+- **Chạy cục bộ, Phòng chống truy cập chéo nguồn & Khóa ứng dụng:**
+  - Chỉ lắng nghe trên địa chỉ loopback `127.0.0.1` với cấu hình `AllowedHosts` giới hạn nghiêm ngặt `127.0.0.1;localhost`, không truyền dữ liệu ra mạng.
+  - Từ chối HTTP `403 Forbidden` đối với các yêu cầu thay đổi dữ liệu (`POST`/`PUT`/`DELETE`/`PATCH`) có header `Origin` không thuộc `127.0.0.1` hoặc `localhost`.
+  - Gắn header `Cache-Control: no-store, no-cache, must-revalidate` và `Pragma: no-cache` cho các phản hồi trang/dữ liệu (không áp dụng cho tài nguyên tĩnh) nhằm ngăn WebView2 lưu đệm điểm số học sinh lên đĩa.
+  - Tích hợp màn hình khóa bằng mã PIN (`PBKDF2-SHA256`, có cơ chế khóa tạm thời sau 5 lần nhập sai liên tiếp) để hạn chế xem trái phép trên máy dùng chung.
 
 ---
 
@@ -30,9 +36,11 @@ EduLens hỗ trợ cấu trúc dữ liệu Excel của Bộ trắc nghiệm 1.12
    - Cảnh báo khi **2 bài gần nhất liên tiếp thấp hơn mức nền** (trung bình 3 bài hợp lệ liền trước) từ $\ge 1{,}0$ điểm, hiển thị rõ `STT` + `Lớp` + mã giả danh để giáo viên đối chiếu ngay với `DanhSachLop`, đồng thời cảnh báo khi nhóm bài được suy luận tự động từ cột `Loại`.
 4. **Nhập Excel chuẩn Bộ trắc nghiệm 1.12.0 (`Dashboard/Import`)**
    - Hỗ trợ đầy đủ các sheet bắt buộc (`DanhSachLop`, `DanhSachBai`, `KetQua`), các sheet mở rộng (`BaiLam`, `NganHangCauHoi`, `DacTa`, `MaTran`, `BaiDangLam`, `DanhSachGiaoBai`) và các sheet ngân hàng động `NH_*`.
-   - Kiểm tra chặt chẽ toàn vẹn dữ liệu (chặn trùng bài nộp chính thức giữa các lần nhập tăng dần, hạ trạng thái bản ghi `VALID` thiếu điểm về `UNKNOWN`, chuẩn hóa định danh câu hỏi xáo đề theo hàm băm nội dung khi thiếu `MaCau`) và tự động giả danh hóa bằng `HMAC-SHA256`.
+   - Tùy chọn *"Thay thế toàn bộ dữ liệu cũ trước khi nhập"* mặc định **không tích chọn** để tránh ghi đè nhầm; khi được chọn trên CSDL đã có dữ liệu, hệ thống tự tạo bản sao lưu trước khi thay thế.
+   - Kiểm tra chặt chẽ toàn vẹn dữ liệu: chặn trùng bài nộp chính thức giữa các lần nhập tăng dần, bảo vệ dấu vân tay khóa HMAC (`app_metadata`), hạ trạng thái bản ghi `VALID` thiếu điểm về `UNKNOWN`, chuẩn hóa định danh câu hỏi xáo đề theo hàm băm nội dung kết hợp **cả thân câu lẫn phương án** (kèm tự động tách mã và cảnh báo nếu vẫn trùng trong cùng một lượt làm), làm sạch `raw_state_json` khỏi thông tin định danh và giả danh hóa tự động bằng `HMAC-SHA256`.
 5. **Sao lưu & Khôi phục (`Dashboard/Backup`)**
-   - Tạo bản sao lưu cơ sở dữ liệu SQLite cục bộ và khôi phục an toàn ngay trong ứng dụng.
+   - Tạo bản sao lưu cơ sở dữ liệu SQLite cục bộ, **tự động sao lưu trước khi thay thế dữ liệu** (`pre-replace`) và **tự động sao lưu an toàn trước khi khôi phục** (`analytics_pre_restore_*.db`).
+   - Trước khi ghi đè CSDL đang chạy khi khôi phục, hệ thống kiểm tra tính toàn vẹn tệp sao lưu bằng `PRAGMA integrity_check` và xác minh đủ các bảng lược đồ v1.12; đồng thời ẩn các bản chụp chuyển đổi lược đồ cũ (`analytics_pre_v1_12_*.db`) khỏi danh sách khôi phục.
 6. **Khóa ứng dụng bằng mã PIN kiểu Zalo PC (`Lock`)**
    - Thiết lập/đổi/tắt mã PIN bảo vệ dữ liệu trên máy dùng chung, băm khóa an toàn với `PBKDF2-SHA256`.
 
@@ -46,7 +54,7 @@ EduLens hỗ trợ cấu trúc dữ liệu Excel của Bộ trắc nghiệm 1.12
 - **Phân biệt bản Portable và Thư mục dữ liệu cục bộ:**
   - **Thư mục thực thi (Portable app):** Chứa `EduLens.exe`, thư viện phụ thuộc và `wwwroot/` — có thể giải nén và chạy ở bất kỳ thư mục nào mà không cần cài đặt `.NET`.
   - **Thư mục dữ liệu mặc định:** Lưu riêng tại `%LocalAppData%\ExamAnalyticsDashboard` (có thể tùy chỉnh bằng biến môi trường `Storage__DataDirectory`), gồm:
-    - `analytics.db`: Cơ sở dữ liệu SQLite 15 bảng. **Giới hạn hiện tại:** tệp SQLite chưa mã hóa ở trạng thái nghỉ (*not encrypted at rest*); chỉ lưu mã giả danh chứ không lưu họ tên/email học sinh.
+    - `analytics.db`: Cơ sở dữ liệu SQLite (15 bảng nghiệp vụ + bảng siêu dữ liệu `app_metadata`). **Giới hạn hiện tại:** tệp SQLite chưa mã hóa ở trạng thái nghỉ (*not encrypted at rest*); chỉ lưu mã giả danh chứ không lưu họ tên/email học sinh, nhưng vì vẫn lưu `Lớp` và `STT` nên cần giữ trên máy tính giáo viên do nhà trường ủy quyền.
     - `hmac.key`: Khóa bí mật `HMAC-SHA256` được bảo vệ bằng **Windows DPAPI** gắn liền với tài khoản người dùng Windows hiện tại (`CurrentUser`) — không thể giải mã trực tiếp nếu chép sang tài khoản Windows hoặc máy tính khác.
     - `backups/`: Các bản sao lưu SQLite cục bộ.
   - **Lộ trình bảo mật (Roadmap):** Mã hóa toàn bộ cơ sở dữ liệu ở trạng thái nghỉ với **SQLCipher** và bổ sung **sao lưu di động mã hóa bằng mật khẩu (encrypted portable backup)** để di chuyển dữ liệu an toàn giữa nhiều máy tính.
@@ -67,7 +75,7 @@ EduLens hỗ trợ cấu trúc dữ liệu Excel của Bộ trắc nghiệm 1.12
 │   ├── wwwroot/                     # CSS, JS, icon và Chart.js cục bộ
 │   ├── ExamAnalyticsDashboard.csproj
 │   └── Program.cs
-├── ExamAnalyticsDashboard.Tests/    # Bộ kiểm thử tự động xUnit (Import, Psychometrics, DropAlerts)
+├── ExamAnalyticsDashboard.Tests/    # Bộ kiểm thử tự động xUnit (Import, Psychometrics, DropAlerts, Security & Backup)
 ├── database/
 │   └── sqlite_schema_bo_trac_nghiem_1_12.sql   # Lược đồ SQLite 15 bảng (chuẩn Bộ trắc nghiệm 1.12.0)
 ├── MO_DASHBOARD.bat                 # Script khởi chạy nhanh trên Windows
@@ -98,7 +106,10 @@ Hoặc chạy nhanh chế độ demo trên Windows bằng `MO_DASHBOARD.bat`. �
 
 ## Kiểm thử tự động (xUnit)
 
-Dự án đi kèm bộ kiểm thử tự động **xUnit** tại `ExamAnalyticsDashboard.Tests` kiểm chứng cả luồng nhập Excel/làm sạch dữ liệu (điểm 0 hợp lệ vs bị khóa, số thập phân kiểu Việt Nam, chặn trùng bài nộp chính thức giữa các lần nhập tăng dần, hạ trạng thái `VALID` thiếu điểm về `UNKNOWN`, định danh câu hỏi xáo đề bằng hàm băm nội dung, rollback giao dịch nguyên tử) lẫn các công thức đo lường giáo dục kiểm chứng bằng tay (độ khó $p$, Corrected Item-Total Pearson $r$, cảnh báo cỡ mẫu nhỏ $n < 20$, phân bố lựa chọn *distractor stats*, và quy tắc cảnh báo tụt điểm theo mức nền trượt).
+Dự án đi kèm bộ kiểm thử tự động **xUnit** tại `ExamAnalyticsDashboard.Tests` (chạy độc lập trên mọi máy, có bộ tạo workbook mẫu trong bộ nhớ khi chưa có tệp mẫu sẵn) kiểm chứng toàn diện:
+- **Nhập Excel & Làm sạch dữ liệu:** điểm 0 hợp lệ vs bị khóa, số thập phân kiểu Việt Nam, chặn trùng bài nộp chính thức giữa các lần nhập tăng dần, hạ trạng thái `VALID` thiếu điểm về `UNKNOWN`, tách câu hỏi cùng thân khác phương án không có `MaCau` bằng hàm băm nội dung kết hợp phương án, làm sạch PII trong `InProgressSessions.RawStateJson`, và rollback giao dịch nguyên tử.
+- **Đo lường giáo dục & Cảnh báo tụt điểm:** kiểm chứng bằng tay độ khó $p$, Corrected Item-Total Pearson $r$, cảnh báo cỡ mẫu nhỏ $n < 20$, phân bố lựa chọn *distractor stats*, và quy tắc cảnh báo tụt điểm theo mức nền trượt.
+- **Bảo mật & Sao lưu/Khôi phục (`SecurityAndBackupTests`):** tính ổn định của `PseudonymizerService`, cơ chế chặn nhập tăng dần khi lệch/mất dấu vân tay khóa HMAC (`app_metadata`) và đồng bộ lại khi chọn thay thế toàn bộ, khóa PIN `AppLockService` (`PBKDF2-SHA256` + thời gian chờ khóa sau 5 lần nhập sai liên tiếp), tạo bản sao lưu an toàn `analytics_pre_restore_*.db` trước khi khôi phục, từ chối tệp sao lưu hỏng/không phải SQLite qua `PRAGMA integrity_check`, và lọc bỏ tệp chụp lược đồ cũ `analytics_pre_v1_12_*.db`.
 
 ```powershell
 dotnet test ExamAnalyticsDashboard.Tests
