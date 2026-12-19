@@ -23,6 +23,18 @@
     <title>@ViewData["Title"] · EduLens</title>
     <link rel="icon" href="/favicon.ico" />
     <link rel="icon" type="image/png" href="/app-icon.png" />
+    <script>
+        (() => {
+            try {
+                const saved = localStorage.getItem('edulens-theme');
+                const theme = saved === 'dark' ? 'dark' : 'light';
+                document.documentElement.dataset.theme = theme;
+                if (window.chrome && window.chrome.webview) {
+                    window.chrome.webview.postMessage({ type: 'theme', theme });
+                }
+            } catch {}
+        })();
+    </script>
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
 </head>
 <body>
@@ -95,6 +107,11 @@
             </div>
 
             <div class="ed-sidebar-footer">
+                <button type="button" class="ed-btn ed-btn-secondary ed-btn-block ed-theme-toggle" data-theme-toggle aria-label="Chuyển giao diện sáng tối">
+                    <svg class="ed-icon is-sm" data-theme-icon-moon aria-hidden="true"><use href="#moon" /></svg>
+                    <svg class="ed-icon is-sm" data-theme-icon-sun aria-hidden="true" hidden><use href="#sun" /></svg>
+                    <span data-theme-label>Chế độ tối</span>
+                </button>
                 @if (isLockEnabled)
                 {
                     <form method="post" asp-controller="Lock" asp-action="LockNow" class="ed-quick-lock-form">

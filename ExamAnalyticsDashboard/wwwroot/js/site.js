@@ -1,13 +1,60 @@
 ﻿(() => {
     'use strict';
 
-    // 1. Offline Chart.js typography & palette defaults
-    if (typeof window.Chart !== 'undefined') {
+    // 0. Light / Dark theme toggle (persisted + synced to WinForms WebView2 title bar)
+    const getTheme = () => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+
+    const syncChartDefaults = () => {
+        if (typeof window.Chart === 'undefined') return;
+        const cs = getComputedStyle(document.documentElement);
         Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", "Inter", sans-serif';
         Chart.defaults.font.size = 12;
-        Chart.defaults.color = '#64748B';
-        Chart.defaults.borderColor = '#E2E8F0';
-    }
+        Chart.defaults.color = cs.getPropertyValue('--ed-text-muted').trim() || '#64748B';
+        Chart.defaults.borderColor = cs.getPropertyValue('--ed-border').trim() || '#E2E8F0';
+    };
+
+    const syncThemeControls = (theme) => {
+        const isDark = theme === 'dark';
+        document.querySelectorAll('[data-theme-toggle]').forEach((btn) => {
+            const moon = btn.querySelector('[data-theme-icon-moon]');
+            const sun = btn.querySelector('[data-theme-icon-sun]');
+            const label = btn.querySelector('[data-theme-label]');
+            if (moon) moon.hidden = isDark;
+            if (sun) sun.hidden = !isDark;
+            if (label) label.textContent = isDark ? 'Chế độ sáng' : 'Chế độ tối';
+            btn.setAttribute('aria-pressed', String(isDark));
+        });
+    };
+
+    const applyTheme = (theme, persist = true) => {
+        const normalized = theme === 'dark' ? 'dark' : 'light';
+        document.documentElement.dataset.theme = normalized;
+        if (persist) {
+            try { localStorage.setItem('edulens-theme', normalized); } catch {}
+        }
+        syncThemeControls(normalized);
+        syncChartDefaults();
+        try {
+            if (window.chrome && window.chrome.webview) {
+                window.chrome.webview.postMessage({ type: 'theme', theme: normalized });
+            }
+        } catch {}
+        window.dispatchEvent(new CustomEvent('ed:theme-change', { detail: { theme: normalized } }));
+    };
+
+    syncThemeControls(getTheme());
+    syncChartDefaults();
+    try {
+        if (window.chrome && window.chrome.webview) {
+            window.chrome.webview.postMessage({ type: 'theme', theme: getTheme() });
+        }
+    } catch {}
+
+    document.querySelectorAll('[data-theme-toggle]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true);
+        });
+    });
 
     // 2. Interactive drag-and-drop file upload zones
     function formatFileSize(bytes) {

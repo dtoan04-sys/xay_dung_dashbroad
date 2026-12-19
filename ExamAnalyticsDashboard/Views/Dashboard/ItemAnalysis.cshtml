@@ -1,189 +1,59 @@
 @model ExamAnalyticsDashboard.Models.ItemAnalysisViewModel
 @using System.Globalization
+@using ExamAnalyticsDashboard.Models
 @{
     ViewData["Title"] = "Phân tích câu hỏi";
+
+    static string ShortCognitiveCode(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        var trimmed = raw.Trim();
+        var lower = trimmed.ToLowerInvariant();
+        if (lower.Contains("vận dụng cao") || lower == "vdc") return "VDC";
+        if (lower.Contains("vận dụng") || lower == "vd") return "VD";
+        if (lower.Contains("thông hiểu") || lower == "th") return "TH";
+        if (lower.Contains("nhận biết") || lower == "nb") return "NB";
+        return trimmed;
+    }
+
+    static string CognitiveChipClass(string shortCode) => shortCode.ToUpperInvariant() switch
+    {
+        "NB" => "is-subtle",
+        "TH" => "is-primary",
+        "VD" => "is-amber",
+        "VDC" => "is-rose",
+        _ => "is-primary"
+    };
+
+    static string FormatScoreChip(double maxScore) =>
+        maxScore.ToString("0.##", CultureInfo.InvariantCulture).Replace('.', ',') + "đ";
+
+    static string ShortDifficultyLabel(string? label) => label switch
+    {
+        "Trung bình" => "TB",
+        "Dễ" => "Dễ",
+        "Khó" => "Khó",
+        _ => label ?? string.Empty
+    };
+
+    static string ShortDiscriminationLabel(QuestionAnalysisRow q)
+    {
+        if (!q.PearsonR.HasValue) return "Chưa đủ dữ liệu";
+        if (q.IsNegativeDiscrimination) return "Nghịch đảo";
+        if (q.PearsonR.Value >= 0.30) return "Phân biệt tốt";
+        if (q.PearsonR.Value >= 0.20) return "Chấp nhận được";
+        return "Phân biệt yếu";
+    }
+
+    static string DiscriminationBadgeClass(QuestionAnalysisRow q)
+    {
+        if (!q.PearsonR.HasValue) return "is-slate";
+        if (q.IsNegativeDiscrimination) return "is-rose";
+        if (q.PearsonR.Value >= 0.30) return "is-emerald";
+        if (q.PearsonR.Value >= 0.20) return "is-primary";
+        return "is-slate";
+    }
 }
-
-<style>
-    .ed-item-main-row > td {
-        border-block-end: 0 !important;
-        padding-block-end: 8px;
-    }
-
-    .ed-item-detail-row {
-        background-color: transparent;
-    }
-
-    .ed-item-detail-row.is-danger {
-        background-color: rgba(254, 242, 242, 0.55);
-    }
-
-    .ed-item-detail-row > td {
-        padding: 0 var(--ed-gap-xl) 14px !important;
-    }
-
-    .ed-item-details {
-        border-radius: var(--ed-radius);
-        box-shadow: none;
-        background-color: var(--ed-surface);
-    }
-
-    .ed-item-details[open] {
-        background-color: var(--ed-surface-elevated);
-    }
-
-    .ed-item-summary {
-        padding: 8px 12px;
-        font-family: var(--ed-font-sans);
-        font-size: 12px;
-        line-height: 18px;
-        font-weight: 500;
-        color: var(--ed-text-subtle);
-    }
-
-    .ed-item-summary:hover {
-        background-color: var(--ed-surface-subtle);
-        color: var(--ed-text);
-    }
-
-    .ed-item-summary-meta {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 8px;
-        min-inline-size: 0;
-    }
-
-    .ed-item-detail-body {
-        padding: 16px;
-        display: grid;
-        grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-        gap: 20px;
-        align-items: start;
-    }
-
-    @@media (max-width: 960px) {
-        .ed-item-detail-body {
-            grid-template-columns: minmax(0, 1fr);
-        }
-    }
-
-    .ed-item-section {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-        min-inline-size: 0;
-    }
-
-    .ed-item-block {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        min-inline-size: 0;
-    }
-
-    .ed-item-block-label {
-        font-size: 11px;
-        line-height: 16px;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.45px;
-        color: var(--ed-text-muted);
-    }
-
-    .ed-item-stem {
-        padding: 10px 12px;
-        border-radius: var(--ed-radius);
-        background-color: var(--ed-surface);
-        border: 1px solid var(--ed-border);
-        font-size: 13px;
-        line-height: 20px;
-        color: var(--ed-text);
-        white-space: pre-line;
-        overflow-wrap: anywhere;
-    }
-
-    .ed-item-options {
-        padding: 10px 12px;
-        border-radius: var(--ed-radius);
-        background-color: var(--ed-surface);
-        border: 1px solid var(--ed-border);
-        font-size: 13px;
-        line-height: 20px;
-        color: var(--ed-text-subtle);
-        white-space: pre-line;
-        overflow-wrap: anywhere;
-    }
-
-    .ed-distractor-list {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-    }
-
-    .ed-distractor-item {
-        padding: 8px 10px;
-        border-radius: var(--ed-radius);
-        border: 1px solid var(--ed-border);
-        background-color: var(--ed-surface);
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-    }
-
-    .ed-distractor-item.is-correct {
-        background-color: var(--ed-emerald-soft);
-        border-color: rgba(16, 185, 129, 0.35);
-    }
-
-    .ed-distractor-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        font-size: 12px;
-        line-height: 18px;
-    }
-
-    .ed-distractor-option {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        font-weight: 600;
-        color: var(--ed-text);
-        overflow-wrap: anywhere;
-    }
-
-    .ed-distractor-item.is-correct .ed-distractor-option {
-        color: var(--ed-on-emerald-soft);
-    }
-
-    .ed-distractor-track {
-        inline-size: 100%;
-        block-size: 7px;
-        border-radius: var(--ed-radius-full);
-        background-color: rgba(148, 163, 184, 0.22);
-        overflow: hidden;
-    }
-
-    .ed-distractor-fill {
-        block-size: 100%;
-        border-radius: var(--ed-radius-full);
-        background-color: var(--ed-amber);
-    }
-
-    .ed-distractor-fill.is-correct {
-        background-color: var(--ed-emerald);
-    }
-
-    .ed-distractor-fill.is-rose {
-        background-color: var(--ed-rose);
-    }
-
-    .ed-distractor-fill.is-blank {
-        background-color: var(--ed-border-strong);
-    }
-</style>
 
 <header class="ed-page-header">
     <div class="ed-page-title-group">
@@ -261,7 +131,12 @@
 
 @if (Model.Questions.Any())
 {
+    var totalQuestions = Model.Questions.Count;
     var negCount = Model.Questions.Count(q => q.IsNegativeDiscrimination);
+    var hardCount = Model.Questions.Count(q => q.DifficultyIndex.HasValue && q.DifficultyIndex.Value < 0.40);
+    var easyCount = Model.Questions.Count(q => q.DifficultyIndex.HasValue && q.DifficultyIndex.Value >= 0.80);
+    var insufficientCount = Model.Questions.Count(q => !q.PearsonR.HasValue);
+
     if (negCount > 0)
     {
         <div class="ed-alert is-rose" role="region" aria-label="Cảnh báo câu hỏi cần rà soát">
@@ -277,260 +152,336 @@
 
     <section class="ed-card" aria-label="Bảng kết quả phân tích câu hỏi">
         <header class="ed-card-header">
-            <h2 class="ed-card-title">Kết quả phân tích @Model.Questions.Count câu hỏi</h2>
-            <p class="ed-card-meta">p càng cao → câu càng dễ · r &lt; 0 → gắn cờ đỏ rà soát</p>
+            <h2 class="ed-card-title">Kết quả phân tích @totalQuestions câu hỏi</h2>
+            <div class="ed-item-header-right">
+                <span id="itemVisibleBadge" class="ed-badge is-slate" hidden></span>
+                <p class="ed-card-meta">p cao = dễ · r &lt; 0 = cần rà soát</p>
+            </div>
         </header>
+
+        <div class="ed-item-filter-bar" role="region" aria-label="Lọc nhanh danh sách câu hỏi">
+            <div class="ed-filter-pills" role="group" aria-label="Nhóm lọc nhanh câu hỏi">
+                <button type="button" class="ed-filter-pill is-active" data-item-filter="all" aria-pressed="true">
+                    <span>Tất cả</span>
+                    <span class="ed-pill-count">@totalQuestions</span>
+                </button>
+                <button type="button" class="ed-filter-pill @(negCount > 0 ? "has-danger" : "")" data-item-filter="negative" aria-pressed="false">
+                    <span>Cần rà soát (r &lt; 0)</span>
+                    <span class="ed-pill-count">@negCount</span>
+                </button>
+                <button type="button" class="ed-filter-pill" data-item-filter="hard" aria-pressed="false">
+                    <span>Câu khó (p &lt; 0,4)</span>
+                    <span class="ed-pill-count">@hardCount</span>
+                </button>
+                <button type="button" class="ed-filter-pill" data-item-filter="easy" aria-pressed="false">
+                    <span>Câu dễ (p ≥ 0,8)</span>
+                    <span class="ed-pill-count">@easyCount</span>
+                </button>
+                <button type="button" class="ed-filter-pill" data-item-filter="insufficient" aria-pressed="false">
+                    <span>Chưa đủ mẫu</span>
+                    <span class="ed-pill-count">@insufficientCount</span>
+                </button>
+            </div>
+
+            <div class="ed-item-search-wrap">
+                <svg class="ed-icon is-sm ed-item-search-icon" aria-hidden="true"><use href="#lens" /></svg>
+                <label for="itemSearchInput" class="ed-sr-only">Tìm mã câu hỏi hoặc chủ đề</label>
+                <input id="itemSearchInput"
+                       type="search"
+                       class="ed-input is-sm"
+                       placeholder="Tìm mã câu / chủ đề..."
+                       autocomplete="off" />
+            </div>
+        </div>
+
         <div class="ed-table-wrap" role="region" aria-label="Bảng kết quả phân tích câu hỏi">
-            <table class="ed-table">
+            <table class="ed-table ed-item-table" id="itemAnalysisTable">
                 <thead>
                     <tr>
-                        <th scope="col">Mã câu (PB)</th>
-                        <th scope="col">PB Đề</th>
-                        <th scope="col">Loại chấm</th>
-                        <th scope="col" class="ed-num">Điểm tối đa</th>
-                        <th scope="col" class="ed-num">Lượt (n) / Trống</th>
-                        <th scope="col">Độ khó (p)</th>
-                        <th scope="col">Mức độ</th>
-                        <th scope="col" class="ed-num">Độ phân biệt (r)</th>
-                        <th scope="col">Đánh giá</th>
+                        <th scope="col">Câu hỏi</th>
+                        <th scope="col" class="ed-num ed-item-col-compact">Lượt làm</th>
+                        <th scope="col" class="ed-item-col-compact">Độ khó (p)</th>
+                        <th scope="col" class="ed-num ed-item-col-compact">Độ phân biệt (r)</th>
+                        <th scope="col" class="ed-item-col-compact">Đánh giá</th>
+                        <th scope="col" class="ed-num ed-item-col-compact">Chi tiết</th>
                     </tr>
                 </thead>
-                <tbody>
-                    @foreach (var q in Model.Questions)
+                <tbody id="itemAnalysisBody">
+                    @for (var rowIdx = 0; rowIdx < Model.Questions.Count; rowIdx++)
                     {
+                        var q = Model.Questions[rowIdx];
+                        var detailId = $"item-detail-{rowIdx}";
                         var rowClass = q.IsNegativeDiscrimination ? "is-danger" : "";
-                        var diffBadge = q.DifficultyLabel == "Dễ" ? "is-emerald"
-                                      : q.DifficultyLabel == "Trung bình" ? "is-primary"
-                                      : "is-amber";
+                        var cogShort = ShortCognitiveCode(q.CognitiveLevel);
+                        var cogClass = CognitiveChipClass(cogShort);
+                        var scoreChip = FormatScoreChip(q.MaxScore);
+                        var showExamVer = !string.IsNullOrWhiteSpace(q.ExamVersionCode)
+                            && !string.Equals(q.ExamVersionCode.Trim(), "DEFAULT", StringComparison.OrdinalIgnoreCase);
+
+                        var previewText = !string.IsNullOrWhiteSpace(q.Topic)
+                            ? q.Topic.Trim()
+                            : !string.IsNullOrWhiteSpace(q.QuestionContent)
+                                ? q.QuestionContent.Replace("\r", " ").Replace("\n", " ").Trim()
+                                : null;
+
                         var diffPct = q.DifficultyIndex.HasValue
                             ? Math.Clamp(q.DifficultyIndex.Value * 100.0, 0.0, 100.0)
                             : 0.0;
-                        var fillClass = q.IsNegativeDiscrimination ? "is-rose" : "";
-                        var discLabel = !string.IsNullOrWhiteSpace(q.DiscriminationLabel)
-                            ? q.DiscriminationLabel
-                            : (!q.PearsonR.HasValue
-                                ? $"Chưa đủ dữ liệu (n={q.PearsonN})"
-                                : q.IsNegativeDiscrimination
-                                    ? "Nghịch đảo (r < 0 — cần rà soát)"
-                                    : q.PearsonR.Value >= 0.30
-                                        ? "Phân biệt tốt"
-                                        : q.PearsonR.Value >= 0.20
-                                            ? "Chấp nhận được"
-                                            : "Phân biệt yếu");
-                        var discBadgeClass = !q.PearsonR.HasValue ? "is-slate"
-                                           : q.IsNegativeDiscrimination ? "is-rose"
-                                           : q.PearsonR.Value >= 0.30 ? "is-emerald"
-                                           : q.PearsonR.Value >= 0.20 ? "is-primary"
-                                           : "is-slate";
-                        var showDiscDot = q.PearsonR.HasValue && (q.IsNegativeDiscrimination || q.PearsonR.Value >= 0.30);
-                        var distractorCount = q.DistractorStats?.Count ?? 0;
+                        var pVal = q.DifficultyIndex?.ToString("0.00");
+                        var diffShort = ShortDifficultyLabel(q.DifficultyLabel);
+                        var diffChipClass = q.DifficultyLabel == "Dễ" ? "is-emerald"
+                                          : q.DifficultyLabel == "Trung bình" ? "is-primary"
+                                          : "is-amber";
+                        var diffFillClass = q.IsNegativeDiscrimination ? "is-rose"
+                                          : q.DifficultyLabel == "Dễ" ? "is-emerald"
+                                          : q.DifficultyLabel == "Khó" ? "is-amber"
+                                          : "";
 
-                        <tr class="ed-item-main-row @rowClass">
-                            <td>
-                                <span class="ed-code">@q.QuestionCode</span>
-                                <span class="ed-text-muted">(@q.QuestionVersion)</span>
+                        var discBadgeText = ShortDiscriminationLabel(q);
+                        var discBadgeClass = DiscriminationBadgeClass(q);
+                        var discTooltip = !q.PearsonR.HasValue
+                            ? (q.PearsonUnavailableReason ?? "Chưa đủ dữ liệu tính độ phân biệt r")
+                            : (!string.IsNullOrWhiteSpace(q.DiscriminationLabel) ? q.DiscriminationLabel : discBadgeText);
+                        var showDiscDot = q.PearsonR.HasValue && (q.IsNegativeDiscrimination || q.PearsonR.Value >= 0.30);
+
+                        var rColorClass = q.PearsonR.HasValue
+                            ? (q.PearsonR.Value < 0 ? "ed-text-rose" : (q.PearsonR.Value >= 0.30 ? "ed-text-emerald" : ""))
+                            : "";
+
+                        var isHard = q.DifficultyIndex.HasValue && q.DifficultyIndex.Value < 0.40;
+                        var isEasy = q.DifficultyIndex.HasValue && q.DifficultyIndex.Value >= 0.80;
+                        var searchBlob = string.Join(" ", new[]
+                        {
+                            q.QuestionCode,
+                            q.Topic,
+                            q.CognitiveLevel,
+                            cogShort,
+                            q.ExamVersionCode,
+                            q.QuestionContent
+                        }.Where(s => !string.IsNullOrWhiteSpace(s)));
+
+                        <tr class="ed-item-row @rowClass"
+                            data-detail-id="@detailId"
+                            data-negative="@(q.IsNegativeDiscrimination ? "1" : "0")"
+                            data-hard="@(isHard ? "1" : "0")"
+                            data-easy="@(isEasy ? "1" : "0")"
+                            data-insufficient="@(!q.PearsonR.HasValue ? "1" : "0")"
+                            data-search="@searchBlob">
+                            <td class="ed-item-col-q">
+                                <div class="ed-q-head">
+                                    <span class="ed-code">@q.QuestionCode</span>
+                                    @if (!string.IsNullOrEmpty(cogShort))
+                                    {
+                                        <span class="ed-chip @cogClass" title="Mức độ nhận thức: @q.CognitiveLevel">@cogShort</span>
+                                    }
+                                    <span class="ed-chip is-subtle" title="Điểm tối đa: @scoreChip">@scoreChip</span>
+                                    @if (showExamVer)
+                                    {
+                                        <span class="ed-chip" title="Phiên bản đề: @q.ExamVersionCode">@q.ExamVersionCode</span>
+                                    }
+                                    @if (!q.IsBinary)
+                                    {
+                                        <span class="ed-chip is-primary" title="Câu hỏi chấm điểm từng phần">Từng phần</span>
+                                    }
+                                </div>
+                                @if (!string.IsNullOrEmpty(previewText))
+                                {
+                                    <div class="ed-q-topic" title="@previewText">@previewText</div>
+                                }
                             </td>
-                            <td>
-                                <span class="ed-badge is-slate">@q.ExamVersionCode</span>
-                            </td>
-                            <td class="ed-text-subtle">@(q.IsBinary ? "Nhị phân" : "Điểm từng phần")</td>
-                            <td class="ed-num">@q.MaxScore.ToString("0.##")</td>
-                            <td class="ed-num">
+                            <td class="ed-num ed-item-col-compact">
                                 <strong>@q.AttemptCount</strong>
-                                <span class="ed-text-muted">/ @q.BlankCount</span>
+                                <span class="ed-item-attempt-sub">/ @q.BlankCount trống</span>
                             </td>
-                            <td>
+                            <td class="ed-item-col-compact">
                                 @if (q.DifficultyIndex.HasValue)
                                 {
-                                    <div class="ed-progress-cell">
-                                        <div class="ed-progress" aria-hidden="true">
-                                            <div class="ed-progress-fill @fillClass"
+                                    <div class="ed-item-diff-cell">
+                                        <div class="ed-progress is-compact" aria-hidden="true">
+                                            <div class="ed-progress-fill @diffFillClass"
                                                  style="width: @diffPct.ToString("0.#", CultureInfo.InvariantCulture)%;"></div>
                                         </div>
-                                        <span class="ed-tabular">@q.DifficultyIndex.Value.ToString("0.00")</span>
+                                        <span class="ed-tabular ed-item-p-val">@pVal</span>
+                                        @if (!string.IsNullOrEmpty(diffShort))
+                                        {
+                                            <span class="ed-chip @diffChipClass" title="@q.DifficultyLabel">@diffShort</span>
+                                        }
                                     </div>
                                 }
                                 else
                                 {
-                                    <span class="ed-text-muted">-</span>
+                                    <span class="ed-text-muted">—</span>
                                 }
                             </td>
-                            <td>
-                                @if (!string.IsNullOrWhiteSpace(q.DifficultyLabel))
-                                {
-                                    <span class="ed-badge @diffBadge">@q.DifficultyLabel</span>
-                                }
-                                else
-                                {
-                                    <span class="ed-text-muted">-</span>
-                                }
-                            </td>
-                            <td class="ed-num">
+                            <td class="ed-num ed-item-col-compact">
                                 @if (q.PearsonR.HasValue)
                                 {
-                                    <strong class="@(q.IsNegativeDiscrimination ? "ed-text-rose" : "")">
-                                        @q.PearsonR.Value.ToString("0.00")
+                                    <strong class="ed-tabular @rColorClass" title="Hệ số tương quan Pearson r (cỡ mẫu n = @q.PearsonN)">
+                                        @q.PearsonR.Value.ToString("+0.00;-0.00;0.00")
                                     </strong>
-                                    <span class="ed-text-muted">(n=@q.PearsonN)</span>
                                 }
                                 else
                                 {
-                                    <span class="ed-text-muted">@(q.PearsonUnavailableReason ?? "-")</span>
+                                    <span class="ed-text-muted ed-item-unavail" title="@(q.PearsonUnavailableReason ?? "Chưa đủ dữ liệu tính r")">
+                                        @(q.PearsonN < 3 ? "n < 3" : "Không đổi")
+                                    </span>
                                 }
                             </td>
-                            <td>
-                                <div class="ed-stack" style="gap: 4px; align-items: flex-start;">
-                                    <span class="ed-badge @discBadgeClass">
+                            <td class="ed-item-col-compact">
+                                <div class="ed-item-eval-cell">
+                                    <span class="ed-badge @discBadgeClass" title="@discTooltip">
                                         @if (showDiscDot)
                                         {
                                             <span class="ed-badge-dot" aria-hidden="true"></span>
                                         }
-                                        @discLabel
+                                        @discBadgeText
                                     </span>
-                                    @if (q.IsSmallSample)
+                                    @if (q.PearsonR.HasValue && q.IsSmallSample)
                                     {
-                                        <span class="ed-badge is-amber" title="Cỡ mẫu dưới 20 làm hệ số tương quan Pearson r biến động mạnh, kết quả chỉ mang tính tham khảo">
-                                            <span class="ed-badge-dot" aria-hidden="true"></span>
-                                            Mẫu nhỏ n = @q.PearsonN &lt; 20
+                                        <span class="ed-item-sample-note" title="Cỡ mẫu dưới 20 làm hệ số Pearson r biến động mạnh, kết quả chỉ mang tính tham khảo">
+                                            Mẫu nhỏ (n = @q.PearsonN)
                                         </span>
                                     }
                                 </div>
                             </td>
+                            <td class="ed-num ed-item-col-compact">
+                                <button type="button"
+                                        class="ed-btn ed-btn-ghost ed-btn-sm"
+                                        data-expand-target="@detailId"
+                                        aria-expanded="false"
+                                        aria-controls="@detailId">
+                                    <span>Xem</span>
+                                    <svg class="ed-icon is-sm ed-chevron" aria-hidden="true"><use href="#chevron-down" /></svg>
+                                </button>
+                            </td>
                         </tr>
-                        <tr class="ed-detail-row ed-item-detail-row @rowClass">
-                            <td colspan="9">
-                                <details class="ed-details ed-item-details">
-                                    <summary class="ed-details-summary ed-item-summary">
-                                        <span class="ed-item-summary-meta">
-                                            <span class="@(q.IsNegativeDiscrimination ? "ed-text-rose" : "")" style="font-weight: 600;">
-                                                @(q.IsNegativeDiscrimination
-                                                    ? "Rà soát nội dung câu hỏi & phân bố lựa chọn"
-                                                    : "Xem nội dung câu hỏi & phân bố lựa chọn")
+                        <tr id="@detailId" class="ed-detail-row ed-item-drawer-row" hidden>
+                            <td colspan="6">
+                                <div class="ed-item-drawer">
+                                    <div class="ed-item-drawer-col">
+                                        <div class="ed-item-meta-tags" aria-label="Thông tin câu hỏi">
+                                            <span class="ed-badge is-slate">
+                                                Chủ đề: @(string.IsNullOrWhiteSpace(q.Topic) ? "Chưa phân loại" : q.Topic)
                                             </span>
-                                            @if (!string.IsNullOrWhiteSpace(q.Topic))
-                                            {
-                                                <span class="ed-badge is-slate">@q.Topic</span>
-                                            }
-                                            @if (!string.IsNullOrWhiteSpace(q.CognitiveLevel))
-                                            {
-                                                <span class="ed-badge is-primary">@q.CognitiveLevel</span>
-                                            }
-                                            @if (distractorCount > 0)
-                                            {
-                                                <span class="ed-text-muted">(@distractorCount phương án chọn)</span>
-                                            }
-                                        </span>
-                                        <svg class="ed-icon is-sm ed-chevron" aria-hidden="true"><use href="#chevron-down" /></svg>
-                                    </summary>
+                                            <span class="ed-badge is-primary">
+                                                Mức độ: @(string.IsNullOrWhiteSpace(q.CognitiveLevel) ? "Chưa phân loại" : q.CognitiveLevel)
+                                            </span>
+                                            <span class="ed-badge is-slate">
+                                                Loại chấm: @(q.IsBinary ? "Nhị phân" : "Điểm từng phần")
+                                            </span>
+                                            <span class="ed-badge is-slate">
+                                                Điểm tối đa: @scoreChip
+                                            </span>
+                                            <span class="ed-badge is-slate">
+                                                Phiên bản đề: @q.ExamVersionCode@(!string.IsNullOrWhiteSpace(q.QuestionVersion) ? $" · {q.QuestionVersion}" : "")
+                                            </span>
+                                        </div>
 
-                                    <div class="ed-item-detail-body">
-                                        <div class="ed-item-section">
-                                            <div class="ed-item-block">
-                                                <span class="ed-item-block-label">Chủ đề &amp; Mức độ</span>
-                                                <div class="ed-row">
-                                                    <span class="ed-badge is-slate">
-                                                        Chủ đề: @(string.IsNullOrWhiteSpace(q.Topic) ? "Chưa phân loại" : q.Topic)
-                                                    </span>
-                                                    <span class="ed-badge is-primary">
-                                                        Mức độ: @(string.IsNullOrWhiteSpace(q.CognitiveLevel) ? "Chưa phân loại" : q.CognitiveLevel)
+                                        <div class="ed-item-block">
+                                            <span class="ed-item-block-label">Nội dung câu hỏi</span>
+                                            @if (!string.IsNullOrWhiteSpace(q.QuestionContent))
+                                            {
+                                                <div class="ed-item-stem">@q.QuestionContent</div>
+                                            }
+                                            else
+                                            {
+                                                <p class="ed-text-muted">Chưa có nội dung câu hỏi trong dữ liệu nguồn.</p>
+                                            }
+                                        </div>
+
+                                        <div class="ed-item-block">
+                                            <span class="ed-item-block-label">Phương án / Các ý</span>
+                                            @if (!string.IsNullOrWhiteSpace(q.QuestionOptions))
+                                            {
+                                                <div class="ed-item-options">@q.QuestionOptions</div>
+                                            }
+                                            else
+                                            {
+                                                <p class="ed-text-muted">Chưa có danh sách phương án trong dữ liệu nguồn.</p>
+                                            }
+                                        </div>
+
+                                        <div class="ed-item-block">
+                                            <span class="ed-item-block-label">Đáp án đúng</span>
+                                            @if (!string.IsNullOrWhiteSpace(q.CorrectAnswer))
+                                            {
+                                                <div>
+                                                    <span class="ed-item-answer-box">
+                                                        <svg class="ed-icon is-sm" aria-hidden="true"><use href="#check" /></svg>
+                                                        <span>@q.CorrectAnswer</span>
                                                     </span>
                                                 </div>
-                                            </div>
-
-                                            <div class="ed-item-block">
-                                                <span class="ed-item-block-label">Nội dung câu hỏi</span>
-                                                @if (!string.IsNullOrWhiteSpace(q.QuestionContent))
-                                                {
-                                                    <div class="ed-item-stem">@q.QuestionContent</div>
-                                                }
-                                                else
-                                                {
-                                                    <p class="ed-text-muted">Chưa có nội dung câu hỏi trong dữ liệu nguồn.</p>
-                                                }
-                                            </div>
-
-                                            <div class="ed-item-block">
-                                                <span class="ed-item-block-label">Phương án / Các ý</span>
-                                                @if (!string.IsNullOrWhiteSpace(q.QuestionOptions))
-                                                {
-                                                    <div class="ed-item-options">@q.QuestionOptions</div>
-                                                }
-                                                else
-                                                {
-                                                    <p class="ed-text-muted">Chưa có danh sách phương án trong dữ liệu nguồn.</p>
-                                                }
-                                            </div>
-
-                                            <div class="ed-item-block">
-                                                <span class="ed-item-block-label">Đáp án đúng</span>
-                                                @if (!string.IsNullOrWhiteSpace(q.CorrectAnswer))
-                                                {
-                                                    <div>
-                                                        <span class="ed-badge is-emerald">
-                                                            <svg class="ed-icon is-sm" aria-hidden="true"><use href="#check" /></svg>
-                                                            <span>@q.CorrectAnswer</span>
-                                                        </span>
-                                                    </div>
-                                                }
-                                                else
-                                                {
-                                                    <p class="ed-text-muted">Chưa có đáp án đúng trong dữ liệu nguồn.</p>
-                                                }
-                                            </div>
+                                            }
+                                            else
+                                            {
+                                                <p class="ed-text-muted">Chưa có đáp án đúng trong dữ liệu nguồn.</p>
+                                            }
                                         </div>
 
-                                        <div class="ed-item-section">
-                                            <div class="ed-item-block">
-                                                <span class="ed-item-block-label">Phân bố lựa chọn học sinh (Distractor Analysis)</span>
-                                                @if (q.DistractorStats is { Count: > 0 })
-                                                {
-                                                    <div class="ed-distractor-list">
-                                                        @foreach (var stat in q.DistractorStats)
-                                                        {
-                                                            var pct = Math.Clamp(stat.Percentage, 0.0, 100.0);
-                                                            var isBlank = string.Equals(stat.OptionLabel?.Trim(), "Bỏ trống", StringComparison.OrdinalIgnoreCase);
-                                                            var barFillClass = stat.IsCorrect ? "is-correct"
-                                                                             : isBlank ? "is-blank"
-                                                                             : q.IsNegativeDiscrimination ? "is-rose"
-                                                                             : "";
-                                                            <div class="ed-distractor-item @(stat.IsCorrect ? "is-correct" : "")">
-                                                                <div class="ed-distractor-head">
-                                                                    <span class="ed-distractor-option">
-                                                                        @if (stat.IsCorrect)
-                                                                        {
-                                                                            <svg class="ed-icon is-sm" aria-hidden="true"><use href="#check" /></svg>
-                                                                        }
-                                                                        <span>@stat.OptionLabel</span>
-                                                                        @if (stat.IsCorrect)
-                                                                        {
-                                                                            <span class="ed-badge is-emerald">Đúng</span>
-                                                                        }
-                                                                    </span>
-                                                                    <span class="ed-tabular ed-text-subtle">
-                                                                        <strong>@stat.Count</strong> HS · @stat.Percentage.ToString("0.0")%
-                                                                    </span>
-                                                                </div>
-                                                                <div class="ed-distractor-track" aria-hidden="true">
-                                                                    <div class="ed-distractor-fill @barFillClass"
-                                                                         style="width: @pct.ToString("0.#", CultureInfo.InvariantCulture)%;"></div>
-                                                                </div>
+                                        @if (!q.PearsonR.HasValue && !string.IsNullOrWhiteSpace(q.PearsonUnavailableReason))
+                                        {
+                                            <p class="ed-card-meta">
+                                                <strong>Ghi chú độ phân biệt (r):</strong> @q.PearsonUnavailableReason
+                                            </p>
+                                        }
+                                    </div>
+
+                                    <div class="ed-item-drawer-col">
+                                        <div class="ed-distractor-card">
+                                            <span class="ed-item-block-label">Phân bố lựa chọn học sinh (Distractor Analysis)</span>
+                                            @if (q.DistractorStats is { Count: > 0 })
+                                            {
+                                                <div class="ed-distractor-list">
+                                                    @foreach (var stat in q.DistractorStats)
+                                                    {
+                                                        var pct = Math.Clamp(stat.Percentage, 0.0, 100.0);
+                                                        var isBlank = string.Equals(stat.OptionLabel?.Trim(), "Bỏ trống", StringComparison.OrdinalIgnoreCase);
+                                                        var barFillClass = stat.IsCorrect ? "is-correct"
+                                                                         : isBlank ? "is-blank"
+                                                                         : q.IsNegativeDiscrimination ? "is-rose"
+                                                                         : "";
+                                                        <div class="ed-distractor-item @(stat.IsCorrect ? "is-correct" : "")">
+                                                            <div class="ed-distractor-head">
+                                                                <span class="ed-distractor-option">
+                                                                    @if (stat.IsCorrect)
+                                                                    {
+                                                                        <svg class="ed-icon is-sm" aria-hidden="true"><use href="#check" /></svg>
+                                                                    }
+                                                                    <span>@stat.OptionLabel</span>
+                                                                    @if (stat.IsCorrect)
+                                                                    {
+                                                                        <span class="ed-chip is-emerald">Đúng</span>
+                                                                    }
+                                                                </span>
+                                                                <span class="ed-tabular ed-text-subtle">
+                                                                    <strong>@stat.Count</strong> HS · @stat.Percentage.ToString("0.0")%
+                                                                </span>
                                                             </div>
-                                                        }
-                                                    </div>
-                                                }
-                                                else
-                                                {
-                                                    <p class="ed-text-muted">Chưa có thống kê lựa chọn học sinh cho câu hỏi này.</p>
-                                                }
-                                            </div>
+                                                            <div class="ed-distractor-track" aria-hidden="true">
+                                                                <div class="ed-distractor-fill @barFillClass"
+                                                                     style="width: @pct.ToString("0.#", CultureInfo.InvariantCulture)%;"></div>
+                                                            </div>
+                                                        </div>
+                                                    }
+                                                </div>
+                                            }
+                                            else
+                                            {
+                                                <p class="ed-text-muted">Chưa có thống kê lựa chọn học sinh cho câu hỏi này.</p>
+                                            }
                                         </div>
                                     </div>
-                                </details>
+                                </div>
                             </td>
                         </tr>
                     }
                 </tbody>
             </table>
+        </div>
+
+        <div id="itemFilterEmpty" class="ed-item-filter-empty" hidden>
+            <span>Không có câu hỏi nào khớp bộ lọc hiện tại.</span>
+            <button type="button" class="ed-btn ed-btn-ghost ed-btn-sm" id="itemFilterReset">Hiện tất cả</button>
         </div>
     </section>
 }
@@ -558,4 +509,103 @@ else
             <span>Đi tới trang Nhập Excel (.xlsx)</span>
         </a>
     </section>
+}
+
+@section Scripts {
+    <script>
+        (() => {
+            const tbody = document.getElementById('itemAnalysisBody');
+            const pills = Array.from(document.querySelectorAll('[data-item-filter]'));
+            const searchInput = document.getElementById('itemSearchInput');
+            const emptyBox = document.getElementById('itemFilterEmpty');
+            const resetBtn = document.getElementById('itemFilterReset');
+            const visibleBadge = document.getElementById('itemVisibleBadge');
+            if (!tbody || pills.length === 0) return;
+
+            const normalizeText = (value) => (value || '')
+                .toLowerCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/đ/g, 'd');
+
+            const mainRows = Array.from(tbody.querySelectorAll('tr.ed-item-row')).map((row) => {
+                const detailId = row.getAttribute('data-detail-id');
+                return {
+                    row,
+                    detailRow: detailId ? document.getElementById(detailId) : null,
+                    toggleBtn: row.querySelector('[data-expand-target]'),
+                    rawSearch: (row.getAttribute('data-search') || '').toLowerCase(),
+                    normSearch: normalizeText(row.getAttribute('data-search') || '')
+                };
+            });
+
+            const total = mainRows.length;
+            let activeFilter = 'all';
+
+            const matchesCategory = (row, filterKey) => {
+                if (filterKey === 'negative') return row.dataset.negative === '1';
+                if (filterKey === 'hard') return row.dataset.hard === '1';
+                if (filterKey === 'easy') return row.dataset.easy === '1';
+                if (filterKey === 'insufficient') return row.dataset.insufficient === '1';
+                return true;
+            };
+
+            const applyFilter = () => {
+                const rawQuery = (searchInput?.value || '').trim().toLowerCase();
+                const normQuery = normalizeText(rawQuery);
+                let visibleCount = 0;
+
+                mainRows.forEach(({ row, detailRow, toggleBtn, rawSearch, normSearch }) => {
+                    const okCategory = matchesCategory(row, activeFilter);
+                    const okSearch = !rawQuery || rawSearch.includes(rawQuery) || normSearch.includes(normQuery);
+                    const show = okCategory && okSearch;
+
+                    row.hidden = !show;
+                    if (show) {
+                        visibleCount += 1;
+                    } else {
+                        row.classList.remove('is-expanded');
+                        if (detailRow) detailRow.hidden = true;
+                        if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
+                    }
+                });
+
+                if (emptyBox) emptyBox.hidden = visibleCount > 0;
+                if (visibleBadge) {
+                    const isFiltered = activeFilter !== 'all' || rawQuery.length > 0;
+                    visibleBadge.hidden = !isFiltered;
+                    if (isFiltered) {
+                        visibleBadge.textContent = `${visibleCount} / ${total} câu`;
+                    }
+                }
+            };
+
+            const setActivePill = (filterKey) => {
+                activeFilter = filterKey;
+                pills.forEach((pill) => {
+                    const selected = pill.getAttribute('data-item-filter') === filterKey;
+                    pill.classList.toggle('is-active', selected);
+                    pill.setAttribute('aria-pressed', String(selected));
+                });
+                applyFilter();
+            };
+
+            pills.forEach((pill) => {
+                pill.addEventListener('click', () => {
+                    setActivePill(pill.getAttribute('data-item-filter') || 'all');
+                });
+            });
+
+            if (searchInput) {
+                searchInput.addEventListener('input', applyFilter);
+            }
+
+            if (resetBtn) {
+                resetBtn.addEventListener('click', () => {
+                    if (searchInput) searchInput.value = '';
+                    setActivePill('all');
+                });
+            }
+        })();
+    </script>
 }

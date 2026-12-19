@@ -470,19 +470,33 @@ else
         (() => {
             if (typeof Chart === 'undefined') return;
             const studentCharts = @Html.Raw(chartPayloadJson);
-            const rendered = new Set();
+            const instances = new Map();
+
+            const readTokens = () => {
+                const cs = getComputedStyle(document.documentElement);
+                const g = (k, fb) => cs.getPropertyValue(k).trim() || fb;
+                return {
+                    surface: g('--ed-surface-elevated', '#FFFFFF'),
+                    muted: g('--ed-text-muted', '#64748B'),
+                    borderStrong: g('--ed-border-strong', '#CBD5E1'),
+                    grid: g('--ed-chart-grid', '#E2E8F0'),
+                    tooltipBg: g('--ed-chart-tooltip-bg', '#0F172A'),
+                    primary: g('--ed-primary', '#2563EB'),
+                    rose: g('--ed-rose', '#DC2626')
+                };
+            };
 
             function renderStudentChart(idx) {
-                if (rendered.has(idx)) return;
+                if (instances.has(idx)) return;
                 const item = studentCharts.find(x => x.index === idx);
                 if (!item) return;
                 const canvas = document.getElementById(`studentChart-${idx}`);
                 if (!canvas) return;
-                rendered.add(idx);
 
-                const pointColors = item.drops.map(isDrop => isDrop ? '#EF4444' : '#2563EB');
+                const t = readTokens();
+                const pointColors = item.drops.map(isDrop => isDrop ? t.rose : t.primary);
 
-                new Chart(canvas, {
+                const chart = new Chart(canvas, {
                     type: 'line',
                     data: {
                         labels: item.labels,
@@ -490,20 +504,20 @@ else
                             {
                                 label: 'Điểm bài kiểm tra',
                                 data: item.scores,
-                                borderColor: item.isAlert ? '#2563EB' : '#2563EB',
-                                backgroundColor: 'rgba(37, 99, 235, 0.08)',
+                                borderColor: t.primary,
+                                backgroundColor: 'rgba(59, 130, 246, 0.10)',
                                 borderWidth: 2.5,
                                 tension: 0.15,
                                 pointRadius: 5,
                                 pointHoverRadius: 6,
-                                pointBackgroundColor: item.drops.map(isDrop => isDrop ? '#EF4444' : '#FFFFFF'),
+                                pointBackgroundColor: item.drops.map(isDrop => isDrop ? t.rose : t.surface),
                                 pointBorderColor: pointColors,
                                 pointBorderWidth: 2.5
                             },
                             {
                                 label: 'Mức nền (TB 3 bài trước)',
                                 data: item.baselines,
-                                borderColor: '#64748B',
+                                borderColor: t.muted,
                                 borderWidth: 1.5,
                                 borderDash: [6, 4],
                                 pointRadius: 0,
@@ -519,10 +533,10 @@ else
                             legend: {
                                 position: 'top',
                                 align: 'end',
-                                labels: { boxWidth: 18, usePointStyle: false }
+                                labels: { boxWidth: 18, usePointStyle: false, color: t.muted }
                             },
                             tooltip: {
-                                backgroundColor: '#0F172A',
+                                backgroundColor: t.tooltipBg,
                                 padding: 10,
                                 cornerRadius: 8
                             }
@@ -530,19 +544,39 @@ else
                         scales: {
                             x: {
                                 grid: { display: false },
-                                border: { color: '#CBD5E1' }
+                                border: { color: t.borderStrong },
+                                ticks: { color: t.muted }
                             },
                             y: {
                                 min: 0,
                                 max: 10,
                                 border: { display: false },
-                                grid: { color: '#E2E8F0' },
-                                ticks: { stepSize: 2 }
+                                grid: { color: t.grid },
+                                ticks: { stepSize: 2, color: t.muted }
                             }
                         }
                     }
                 });
+                instances.set(idx, { chart, item });
             }
+
+            window.addEventListener('ed:theme-change', () => {
+                const t = readTokens();
+                instances.forEach(({ chart, item }) => {
+                    const pointColors = item.drops.map(isDrop => isDrop ? t.rose : t.primary);
+                    chart.data.datasets[0].borderColor = t.primary;
+                    chart.data.datasets[0].pointBackgroundColor = item.drops.map(isDrop => isDrop ? t.rose : t.surface);
+                    chart.data.datasets[0].pointBorderColor = pointColors;
+                    chart.data.datasets[1].borderColor = t.muted;
+                    chart.options.plugins.legend.labels.color = t.muted;
+                    chart.options.plugins.tooltip.backgroundColor = t.tooltipBg;
+                    chart.options.scales.x.border.color = t.borderStrong;
+                    chart.options.scales.x.ticks.color = t.muted;
+                    chart.options.scales.y.grid.color = t.grid;
+                    chart.options.scales.y.ticks.color = t.muted;
+                    chart.update('none');
+                });
+            });
 
             // Render any initially visible detail row
             document.querySelectorAll('tr.ed-detail-row:not([hidden])').forEach((row) => {

@@ -205,19 +205,19 @@
     @if (Model.StudentRows.Any())
     {
         <section class="ed-card" aria-label="Tra cứu kết quả học sinh">
-            <header class="ed-card-header" style="flex-wrap: wrap; gap: 10px;">
-                <div class="ed-stack" style="gap: 2px;">
+            <header class="ed-card-header ed-lookup-header">
+                <div class="ed-lookup-title-group">
                     <h2 class="ed-card-title">Tra cứu học sinh theo kết quả</h2>
-                    <p class="ed-card-subtitle" style="font-size: 0.84rem; color: var(--ed-text-muted); margin: 0;">
+                    <p class="ed-lookup-subtitle">
                         Mã học sinh được <strong>giả danh (Pseudonymization)</strong> cục bộ; đối chiếu <strong>STT + Lớp (@Model.SelectedClassCode)</strong> với tab <code>DanhSachLop</code> trên Google Sheets để biết tên thật mà vẫn bảo vệ dữ liệu cá nhân.
                     </p>
                 </div>
-                <span id="studentCountBadge" class="ed-badge is-slate">0 / @Model.StudentRows.Count học sinh</span>
+                <span id="studentCountBadge" class="ed-badge is-slate ed-lookup-badge">0 / @Model.StudentRows.Count học sinh</span>
             </header>
 
-            <div class="ed-card-body" style="gap: 14px;">
-                <div class="ed-filter-bar" style="padding: 0; background: transparent; border: 0; box-shadow: none; gap: 10px; flex-wrap: wrap;">
-                    <div class="ed-field" style="min-width: 240px;">
+            <div class="ed-card-body ed-lookup-body">
+                <div class="ed-lookup-toolbar" role="search" aria-label="Bộ lọc tra cứu học sinh">
+                    <div class="ed-field">
                         <label for="studentFilter" class="ed-label">Lọc học sinh</label>
                         <select id="studentFilter" class="ed-select">
                             <option value="attention" selected>Cần chú ý (Điểm &lt; 5 · Bị khóa · Chưa nộp · Chưa xác định)</option>
@@ -229,7 +229,7 @@
                             <option value="all">Tất cả học sinh trong lớp (@Model.StudentRows.Count)</option>
                         </select>
                     </div>
-                    <div class="ed-field" style="min-width: 230px;">
+                    <div class="ed-field">
                         <label for="studentSort" class="ed-label">Sắp xếp theo</label>
                         <select id="studentSort" class="ed-select">
                             <option value="score_asc" selected>Điểm thấp → cao</option>
@@ -238,9 +238,9 @@
                             <option value="status_priority">Ưu tiên Bị khóa / Chưa nộp lên đầu</option>
                         </select>
                     </div>
-                    <div class="ed-field" style="min-width: 190px; flex: 1 1 190px;">
+                    <div class="ed-field">
                         <label for="studentSearch" class="ed-label">Tìm nhanh (STT / Mã HS)</label>
-                        <input id="studentSearch" type="search" class="ed-select" placeholder="VD: 03 hoặc HS-..." autocomplete="off" />
+                        <input id="studentSearch" type="search" class="ed-input" placeholder="VD: 03 hoặc HS-..." autocomplete="off" />
                     </div>
                 </div>
 
@@ -398,97 +398,140 @@ else
             const canvas = document.getElementById('scoreChart');
             const ring = document.getElementById('statusChart');
             if (!ring || typeof Chart === 'undefined') return;
-            new Chart(ring, {
+
+            const readTokens = () => {
+                const cs = getComputedStyle(document.documentElement);
+                const g = (k, fb) => cs.getPropertyValue(k).trim() || fb;
+                return {
+                    text: g('--ed-text', '#0F172A'),
+                    muted: g('--ed-text-muted', '#64748B'),
+                    surface: g('--ed-surface-elevated', '#FFFFFF'),
+                    borderStrong: g('--ed-border-strong', '#CBD5E1'),
+                    grid: g('--ed-chart-grid', '#E2E8F0'),
+                    emptyBar: g('--ed-chart-empty-bar', '#E2E8F0'),
+                    tooltipBg: g('--ed-chart-tooltip-bg', '#0F172A'),
+                    primary: g('--ed-primary', '#2563EB'),
+                    primaryHover: g('--ed-primary-hover', '#1D4ED8'),
+                    emerald: g('--ed-emerald', '#10B981'),
+                    rose: g('--ed-rose', '#DC2626'),
+                    amber: g('--ed-amber', '#D97706')
+                };
+            };
+
+            let t = readTokens();
+            const ringChart = new Chart(ring, {
                 type: 'doughnut',
                 data: {
                     labels: ['Hợp lệ', 'Bị khóa / Hủy', 'Chưa nộp', 'Chưa xác định'],
                     datasets: [{
                         data: [@Model.ValidCount, @Model.LockedOrInvalidCount, @Model.NotSubmittedCount, @Model.UnknownCount],
-                        backgroundColor: ['#10B981', '#EF535B', '#F59E0B', '#94A3B8'],
+                        backgroundColor: [t.emerald, t.rose, t.amber, t.borderStrong],
+                        borderColor: t.surface,
                         borderWidth: 2
                     }]
                 },
                 options: { animation: false, cutout: '76%', plugins: { legend: { display: false } } }
             });
-            if (!canvas) return;
 
-            const labels = @Html.Raw(labelsJson);
-            const counts = @Html.Raw(countsJson);
-            const maxCount = Math.max(1, ...counts);
+            let barChart = null;
+            if (canvas) {
+                const labels = @Html.Raw(labelsJson);
+                const counts = @Html.Raw(countsJson);
+                const maxCount = Math.max(1, ...counts);
 
-            const barValueLabelsPlugin = {
-                id: 'barValueLabels',
-                afterDatasetsDraw(chart) {
-                    const { ctx } = chart;
-                    const meta = chart.getDatasetMeta(0);
-                    if (!meta || !meta.data) return;
+                const barValueLabelsPlugin = {
+                    id: 'barValueLabels',
+                    afterDatasetsDraw(chart) {
+                        const { ctx } = chart;
+                        const meta = chart.getDatasetMeta(0);
+                        if (!meta || !meta.data) return;
 
-                    ctx.save();
-                    ctx.font = '500 12px system-ui, -apple-system, "Segoe UI", "Inter", sans-serif';
-                    ctx.textAlign = 'center';
-                    ctx.textBaseline = 'bottom';
+                        ctx.save();
+                        ctx.font = '500 12px system-ui, -apple-system, "Segoe UI", "Inter", sans-serif';
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'bottom';
 
-                    meta.data.forEach((bar, index) => {
-                        const value = counts[index];
-                        ctx.fillStyle = value > 0 ? '#0F172A' : '#64748B';
-                        ctx.fillText(String(value), bar.x, bar.y - 6);
-                    });
-                    ctx.restore();
-                }
-            };
+                        meta.data.forEach((bar, index) => {
+                            const value = counts[index];
+                            ctx.fillStyle = value > 0 ? t.text : t.muted;
+                            ctx.fillText(String(value), bar.x, bar.y - 6);
+                        });
+                        ctx.restore();
+                    }
+                };
 
-            new Chart(canvas, {
-                type: 'bar',
-                data: {
-                    labels,
-                    datasets: [{
-                        label: 'Số học sinh hợp lệ',
-                        data: counts,
-                        backgroundColor: counts.map(v => v > 0 ? '#2563EB' : '#F1F5F9'),
-                        hoverBackgroundColor: counts.map(v => v > 0 ? '#1D4ED8' : '#E2E8F0'),
-                        borderRadius: { topLeft: 6, topRight: 6 },
-                        borderSkipped: 'bottom',
-                        maxBarThickness: 44
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    animation: false,
-                    layout: { padding: { top: 6 } },
-                    plugins: {
-                        legend: { display: false },
-                        tooltip: {
-                            backgroundColor: '#0F172A',
-                            padding: 10,
-                            cornerRadius: 8,
-                            callbacks: {
-                                label: (ctx) => `${ctx.parsed.y} lượt hợp lệ`
+                barChart = new Chart(canvas, {
+                    type: 'bar',
+                    data: {
+                        labels,
+                        datasets: [{
+                            label: 'Số học sinh hợp lệ',
+                            data: counts,
+                            backgroundColor: counts.map(v => v > 0 ? t.primary : t.emptyBar),
+                            hoverBackgroundColor: counts.map(v => v > 0 ? t.primaryHover : t.borderStrong),
+                            borderRadius: { topLeft: 6, topRight: 6 },
+                            borderSkipped: 'bottom',
+                            maxBarThickness: 44
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        animation: false,
+                        layout: { padding: { top: 6 } },
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                backgroundColor: t.tooltipBg,
+                                padding: 10,
+                                cornerRadius: 8,
+                                callbacks: {
+                                    label: (ctx) => `${ctx.parsed.y} lượt hợp lệ`
+                                }
+                            }
+                        },
+                        scales: {
+                            x: {
+                                grid: { display: false },
+                                border: { color: t.borderStrong },
+                                ticks: { color: t.muted }
+                            },
+                            y: {
+                                beginAtZero: true,
+                                suggestedMax: maxCount + Math.max(1, Math.ceil(maxCount * 0.15)),
+                                border: { display: false },
+                                grid: {
+                                    color: t.grid,
+                                    tickBorderDash: [4, 4]
+                                },
+                                ticks: {
+                                    precision: 0,
+                                    color: t.muted
+                                }
                             }
                         }
                     },
-                    scales: {
-                        x: {
-                            grid: { display: false },
-                            border: { color: '#CBD5E1' },
-                            ticks: { color: '#64748B' }
-                        },
-                        y: {
-                            beginAtZero: true,
-                            suggestedMax: maxCount + Math.max(1, Math.ceil(maxCount * 0.15)),
-                            border: { display: false },
-                            grid: {
-                                color: '#E2E8F0',
-                                tickBorderDash: [4, 4]
-                            },
-                            ticks: {
-                                precision: 0,
-                                color: '#64748B'
-                            }
-                        }
-                    }
-                },
-                plugins: [barValueLabelsPlugin]
+                    plugins: [barValueLabelsPlugin]
+                });
+            }
+
+            window.addEventListener('ed:theme-change', () => {
+                t = readTokens();
+                ringChart.data.datasets[0].backgroundColor = [t.emerald, t.rose, t.amber, t.borderStrong];
+                ringChart.data.datasets[0].borderColor = t.surface;
+                ringChart.update('none');
+
+                if (barChart) {
+                    const counts = barChart.data.datasets[0].data;
+                    barChart.data.datasets[0].backgroundColor = counts.map(v => v > 0 ? t.primary : t.emptyBar);
+                    barChart.data.datasets[0].hoverBackgroundColor = counts.map(v => v > 0 ? t.primaryHover : t.borderStrong);
+                    barChart.options.plugins.tooltip.backgroundColor = t.tooltipBg;
+                    barChart.options.scales.x.border.color = t.borderStrong;
+                    barChart.options.scales.x.ticks.color = t.muted;
+                    barChart.options.scales.y.grid.color = t.grid;
+                    barChart.options.scales.y.ticks.color = t.muted;
+                    barChart.update('none');
+                }
             });
         })();
 
