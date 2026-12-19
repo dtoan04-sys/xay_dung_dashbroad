@@ -209,7 +209,7 @@
                 <div class="ed-stack" style="gap: 2px;">
                     <h2 class="ed-card-title">Tra cứu học sinh theo kết quả</h2>
                     <p class="ed-card-subtitle" style="font-size: 0.84rem; color: var(--ed-text-muted); margin: 0;">
-                        Đối chiếu <strong>STT + Lớp (@Model.SelectedClassCode)</strong> với tab <code>DanhSachLop</code> trên Google Sheets để biết tên thật mà vẫn bảo mật dữ liệu.
+                        Mã học sinh được <strong>giả danh (Pseudonymization)</strong> cục bộ; đối chiếu <strong>STT + Lớp (@Model.SelectedClassCode)</strong> với tab <code>DanhSachLop</code> trên Google Sheets để biết tên thật mà vẫn bảo vệ dữ liệu cá nhân.
                     </p>
                 </div>
                 <span id="studentCountBadge" class="ed-badge is-slate">0 / @Model.StudentRows.Count học sinh</span>
@@ -220,11 +220,12 @@
                     <div class="ed-field" style="min-width: 240px;">
                         <label for="studentFilter" class="ed-label">Lọc học sinh</label>
                         <select id="studentFilter" class="ed-select">
-                            <option value="attention" selected>Cần chú ý (Điểm &lt; 5 · Bị khóa · Chưa nộp)</option>
+                            <option value="attention" selected>Cần chú ý (Điểm &lt; 5 · Bị khóa · Chưa nộp · Chưa xác định)</option>
                             <option value="lt5">Điểm dưới trung bình (&lt; 5,0)</option>
                             <option value="lt35">Điểm yếu (&lt; 3,5)</option>
                             <option value="locked">Bị khóa / Không hợp lệ</option>
                             <option value="notsub">Chưa nộp bài</option>
+                            <option value="unknown">Chưa xác định</option>
                             <option value="all">Tất cả học sinh trong lớp (@Model.StudentRows.Count)</option>
                         </select>
                     </div>
@@ -248,7 +249,7 @@
                         <thead>
                             <tr>
                                 <th scope="col" class="ed-num" style="width: 68px;">STT</th>
-                                <th scope="col">Mã HS (ẩn danh)</th>
+                                <th scope="col">Mã HS (giả danh)</th>
                                 <th scope="col" class="ed-num">Điểm (/10)</th>
                                 <th scope="col" class="ed-num">Số câu đúng</th>
                                 <th scope="col">Trạng thái</th>
@@ -528,9 +529,11 @@ else
                 } else if (mode === 'lt35') {
                     ok = st === 'VALID' && sc !== null && sc < 3.5;
                 } else if (mode === 'locked') {
-                    ok = st === 'LOCKED' || st === 'INVALID' || st === 'UNKNOWN';
+                    ok = st === 'LOCKED' || st === 'INVALID';
                 } else if (mode === 'notsub') {
                     ok = st === 'NOT_SUBMITTED';
+                } else if (mode === 'unknown') {
+                    ok = st === 'UNKNOWN';
                 }
                 if (!ok) return false;
                 if (!query) return true;

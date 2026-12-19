@@ -48,6 +48,12 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<SubmissionEntity>()
             .HasIndex(x => new { x.StudentPseudoId, x.SubmittedAt });
 
+        modelBuilder.Entity<SubmissionEntity>()
+            .HasIndex(x => new { x.ExamCode, x.StudentPseudoId })
+            .IsUnique()
+            .HasFilter("is_official = 1")
+            .HasDatabaseName("ix_submissions_official_unique");
+
         modelBuilder.Entity<SubmissionAnswerEntity>()
             .HasIndex(x => new { x.SubmissionCode, x.QuestionCode, x.QuestionVersion })
             .IsUnique();

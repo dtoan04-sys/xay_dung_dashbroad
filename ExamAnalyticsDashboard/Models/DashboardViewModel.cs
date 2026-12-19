@@ -73,6 +73,14 @@ public class ItemAnalysisViewModel
     public string? FilterMessage { get; set; }
 }
 
+public class DistractorStatRow
+{
+    public string OptionLabel { get; set; } = "";
+    public int Count { get; set; }
+    public double Percentage { get; set; }
+    public bool IsCorrect { get; set; }
+}
+
 public class QuestionAnalysisRow
 {
     public string QuestionCode { get; set; } = "";
@@ -89,6 +97,15 @@ public class QuestionAnalysisRow
     public int PearsonN { get; set; }
     public string? PearsonUnavailableReason { get; set; }
     public bool IsNegativeDiscrimination => PearsonR.HasValue && PearsonR.Value < 0;
+
+    public string? QuestionContent { get; set; }
+    public string? QuestionOptions { get; set; }
+    public string? CorrectAnswer { get; set; }
+    public string? CognitiveLevel { get; set; }
+    public string? Topic { get; set; }
+    public bool IsSmallSample => PearsonN > 0 && PearsonN < 20;
+    public string DiscriminationLabel { get; set; } = "";
+    public List<DistractorStatRow> DistractorStats { get; set; } = new();
 }
 
 public class DropAlertViewModel
@@ -96,6 +113,7 @@ public class DropAlertViewModel
     public string? SelectedSubject { get; set; }
     public string? SelectedEquivalentGroup { get; set; }
     public string? SelectedClassCode { get; set; }
+    public bool IsInferredGroup { get; set; }
 
     public List<string> Subjects { get; set; } = new();
     public List<string> EquivalentGroups { get; set; } = new();
@@ -109,6 +127,7 @@ public class DropAlertViewModel
 
 public class StudentDropAlertRow
 {
+    public int? StudentOrder { get; set; }
     public string StudentPseudoId { get; set; } = "";
     public string ClassCode { get; set; } = "";
     public string Subject { get; set; } = "";

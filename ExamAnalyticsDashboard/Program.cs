@@ -62,7 +62,7 @@ public class Program
 
         // Kiểm tra nâng cấp lược đồ v1.12 an toàn & khởi tạo CSDL SQLite cục bộ
         if (!demo)
-            EnsureDatabaseSchemaUpToDate(storagePaths);
+            EnsureDatabaseSchemaUpToDate(storagePaths, app.Logger);
         using (var scope = app.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -193,27 +193,92 @@ public class Program
         }
     }
 
-    private static void EnsureDatabaseSchemaUpToDate(AppStoragePaths storagePaths)
+    private enum SchemaCheckStatus
+    {
+        EmptyDatabase,
+        Compatible,
+        IncompatibleLegacy,
+        TransientOrUnreadableError
+    }
+
+    public static void EnsureDatabaseSchemaUpToDate(AppStoragePaths storagePaths, ILogger? logger = null)
     {
         if (!File.Exists(storagePaths.DatabasePath))
             return;
 
-        if (IsDatabaseSchemaV112Compatible(storagePaths.DatabasePath))
+        var checkStatus = CheckDatabaseSchemaV112(storagePaths.DatabasePath, logger);
+
+        if (checkStatus == SchemaCheckStatus.EmptyDatabase)
             return;
 
-        SqliteConnection.ClearAllPools();
+        if (checkStatus == SchemaCheckStatus.TransientOrUnreadableError)
+        {
+            // Tuyệt đối KHÔNG xóa hoặc tạo lại CSDL khi gặp lỗi I/O tạm thời hoặc khóa tệp
+            return;
+        }
 
+        if (checkStatus == SchemaCheckStatus.Compatible)
+        {
+            EnsureOfficialSubmissionUniqueIndex(storagePaths.DatabasePath, logger);
+            return;
+        }
+
+        // Chỉ sao lưu và khởi tạo lại khi SQLite mở sạch và xác nhận rõ ràng thiếu bảng/cột chuẩn v1.12
         Directory.CreateDirectory(storagePaths.BackupDirectory);
         var timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
         var backupPath = Path.Combine(storagePaths.BackupDirectory, $"analytics_pre_v1_12_{timestamp}.db");
-        File.Copy(storagePaths.DatabasePath, backupPath, overwrite: true);
+
+        var sourceCsb = new SqliteConnectionStringBuilder
+        {
+            DataSource = storagePaths.DatabasePath,
+            Mode = SqliteOpenMode.ReadWrite,
+            Pooling = false,
+            DefaultTimeout = 5
+        };
+        var destCsb = new SqliteConnectionStringBuilder
+        {
+            DataSource = backupPath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Pooling = false
+        };
+
+        try
+        {
+            using var source = new SqliteConnection(sourceCsb.ToString());
+            source.Open();
+
+            using (var walCmd = source.CreateCommand())
+            {
+                walCmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+                walCmd.ExecuteNonQuery();
+            }
+
+            using var destination = new SqliteConnection(destCsb.ToString());
+            destination.Open();
+            source.BackupDatabase(destination);
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            logger?.LogError(
+                ex,
+                "Không thể xả WAL và sao lưu CSDL lược đồ cũ tại {Path}; hủy thao tác khởi tạo lại để bảo toàn dữ liệu.",
+                storagePaths.DatabasePath);
+            TryDeleteFileIfExists(backupPath);
+            return;
+        }
+
+        SqliteConnection.ClearAllPools();
 
         DeleteFileIfExists(storagePaths.DatabasePath);
         DeleteFileIfExists(storagePaths.DatabasePath + "-wal");
         DeleteFileIfExists(storagePaths.DatabasePath + "-shm");
+
+        logger?.LogWarning(
+            "Đã sao lưu nhất quán CSDL lược đồ cũ tới {BackupPath} và dọn tệp cũ để khởi tạo lại lược đồ chuẩn v1.12.",
+            backupPath);
     }
 
-    private static bool IsDatabaseSchemaV112Compatible(string databasePath)
+    private static SchemaCheckStatus CheckDatabaseSchemaV112(string databasePath, ILogger? logger)
     {
         string[] requiredTables =
         [
@@ -241,8 +306,9 @@ public class Program
             var csb = new SqliteConnectionStringBuilder
             {
                 DataSource = databasePath,
-                Mode = SqliteOpenMode.ReadOnly,
-                Pooling = false
+                Mode = SqliteOpenMode.ReadWrite,
+                Pooling = false,
+                DefaultTimeout = 5
             };
 
             using var conn = new SqliteConnection(csb.ToString());
@@ -260,17 +326,21 @@ public class Program
                 }
             }
 
+            var userTableCount = existingTables.Count(t => !t.StartsWith("sqlite_", StringComparison.OrdinalIgnoreCase));
+            if (userTableCount == 0)
+                return SchemaCheckStatus.EmptyDatabase;
+
             foreach (var table in requiredTables)
             {
                 if (!existingTables.Contains(table))
-                    return false;
+                    return SchemaCheckStatus.IncompatibleLegacy;
             }
 
             var columnCache = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
             foreach (var (table, column) in requiredColumns)
             {
                 if (!existingTables.Contains(table))
-                    return false;
+                    return SchemaCheckStatus.IncompatibleLegacy;
 
                 if (!columnCache.TryGetValue(table, out var cols))
                 {
@@ -287,18 +357,52 @@ public class Program
                 }
 
                 if (!cols.Contains(column))
-                    return false;
+                    return SchemaCheckStatus.IncompatibleLegacy;
             }
 
-            return true;
+            return SchemaCheckStatus.Compatible;
         }
-        catch (SqliteException)
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
         {
-            return false;
+            logger?.LogError(
+                ex,
+                "Không thể mở hoặc kiểm tra lược đồ SQLite tại {Path} (có thể do tệp đang bị khóa hoặc lỗi I/O tạm thời). Giữ nguyên tệp CSDL hiện có.",
+                databasePath);
+            return SchemaCheckStatus.TransientOrUnreadableError;
         }
-        catch (IOException)
+    }
+
+    private static void EnsureOfficialSubmissionUniqueIndex(string databasePath, ILogger? logger)
+    {
+        try
         {
-            return false;
+            var csb = new SqliteConnectionStringBuilder
+            {
+                DataSource = databasePath,
+                Mode = SqliteOpenMode.ReadWrite,
+                Pooling = false,
+                DefaultTimeout = 5
+            };
+
+            using var conn = new SqliteConnection(csb.ToString());
+            conn.Open();
+
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "CREATE UNIQUE INDEX IF NOT EXISTS ix_submissions_official_unique ON submissions (exam_code, student_pseudo_id) WHERE is_official = 1;";
+            cmd.ExecuteNonQuery();
+        }
+        catch (SqliteException ex)
+        {
+            logger?.LogWarning(
+                ex,
+                "Không thể áp dụng chỉ mục duy nhất ix_submissions_official_unique trên CSDL hiện có (có thể tồn tại các bản ghi lượt nộp chính thức bị trùng từ phiên bản trước). Ứng dụng vẫn tiếp tục khởi động; hãy nhập lại với tùy chọn 'Thay thế dữ liệu cũ' để làm sạch dữ liệu.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger?.LogWarning(
+                ex,
+                "Lỗi I/O tạm thời khi áp dụng chỉ mục ix_submissions_official_unique tại {Path}.",
+                databasePath);
         }
     }
 
@@ -307,6 +411,18 @@ public class Program
         if (File.Exists(path))
         {
             File.Delete(path);
+        }
+    }
+
+    private static void TryDeleteFileIfExists(string path)
+    {
+        try
+        {
+            DeleteFileIfExists(path);
+        }
+        catch
+        {
+            // Bỏ qua lỗi khi dọn tệp sao lưu dang dở
         }
     }
 

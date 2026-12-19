@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -20,6 +21,7 @@ public class ExcelImportService
     private static readonly Regex RxTfOption = new(@"^(\*)?([a-d])\)\s*(.*)$", RegexOptions.Compiled);
     private static readonly Regex RxTfAnswerPair = new(@"([a-dA-D])\)\s*(Đúng|Sai|Dung|True|False|Đ|S)\b", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex RxTfLine = new(@"^([a-dA-D])\)\s*(.*)$", RegexOptions.Compiled);
+    private static readonly Regex RxWhitespace = new(@"\s+", RegexOptions.Compiled);
 
     private sealed record ExamScoringConfig(double McPts, double TfPts, double ShortPts);
 
@@ -191,6 +193,65 @@ public class ExcelImportService
                     await _db.Classes.ExecuteDeleteAsync();
                     await _db.QuestionBanks.ExecuteDeleteAsync();
                     _db.ChangeTracker.Clear();
+                }
+                else if (submissionsToUpsert.Count > 0)
+                {
+                    // Kiểm tra xung đột lượt nộp chính thức với CSDL hiện có trước khi ghi (chống trùng lặp khi nhập tăng dần)
+                    var incomingOfficials = submissionsToUpsert.Values
+                        .Where(s => s.IsOfficial)
+                        .ToList();
+
+                    if (incomingOfficials.Count > 0)
+                    {
+                        var incomingExamCodes = incomingOfficials
+                            .Select(s => s.ExamCode)
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+
+                        var existingOfficials = await _db.Submissions
+                            .AsNoTracking()
+                            .Where(s => s.IsOfficial && incomingExamCodes.Contains(s.ExamCode))
+                            .Select(s => new { s.ExamCode, s.StudentPseudoId, s.SubmissionCode })
+                            .ToListAsync();
+
+                        var existingOfficialMap = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var ex in existingOfficials)
+                        {
+                            var key = $"{ex.ExamCode}|{ex.StudentPseudoId}";
+                            if (!existingOfficialMap.TryGetValue(key, out var list))
+                            {
+                                list = new List<string>();
+                                existingOfficialMap[key] = list;
+                            }
+                            list.Add(ex.SubmissionCode);
+                        }
+
+                        foreach (var sub in incomingOfficials)
+                        {
+                            var key = $"{sub.ExamCode}|{sub.StudentPseudoId}";
+                            if (!existingOfficialMap.TryGetValue(key, out var existingCodes))
+                                continue;
+
+                            var conflictingCodes = existingCodes
+                                .Where(code => !string.Equals(code, sub.SubmissionCode, StringComparison.OrdinalIgnoreCase))
+                                .ToList();
+
+                            if (conflictingCodes.Count > 0)
+                            {
+                                var existingDesc = string.Join(", ", conflictingCodes);
+                                result.Errors.Add(
+                                    $"Trùng lượt nộp chính thức giữa file nhập và CSDL hiện có: Đề '{sub.ExamCode}', học sinh '{sub.StudentPseudoId}' đã có lượt chính thức '{existingDesc}' trong hệ thống nhưng file mới có lượt chính thức khác '{sub.SubmissionCode}'. Cách sửa: Tích chọn 'Thay thế dữ liệu cũ' khi nhập lại, hoặc xử lý trùng lặp trong file Excel (đặt cột LuotChinhThuc = 0 cho lượt làm lại).");
+                            }
+                        }
+
+                        if (result.Errors.Count > 0)
+                        {
+                            await tx.RollbackAsync();
+                            result.Success = false;
+                            result.Message = $"Phát hiện {result.Errors.Count} xung đột lượt nộp chính thức với dữ liệu hiện có. Đã hủy toàn bộ đợt nhập để bảo toàn dữ liệu.";
+                            return result;
+                        }
+                    }
                 }
 
                 // 10a. QuestionBanks
@@ -1653,11 +1714,12 @@ public class ExcelImportService
             }
 
             double? rawScore = null;
-            if (!ws.Cell(r, colScore.Value).IsEmpty())
+            var scoreCell = ws.Cell(r, colScore.Value);
+            if (!scoreCell.IsEmpty() && (scoreCell.DataType == XLDataType.Number || !string.IsNullOrWhiteSpace(GetCellText(scoreCell))))
             {
-                if (!TryParseDouble(ws.Cell(r, colScore.Value), out var parsedScore) || parsedScore < 0)
+                if (!TryParseDouble(scoreCell, out var parsedScore) || parsedScore < 0)
                 {
-                    result.Errors.Add($"Tab '{ws.Name}', dòng {r}: Điểm '{GetCellText(ws.Cell(r, colScore.Value))}' không hợp lệ. Cách sửa: Nhập số không âm (dùng dấu chấm hoặc phẩy thập phân).");
+                    result.Errors.Add($"Tab '{ws.Name}', dòng {r}: Điểm '{GetCellText(scoreCell)}' không hợp lệ. Cách sửa: Nhập số không âm (dùng dấu chấm hoặc phẩy thập phân).");
                     continue;
                 }
                 rawScore = parsedScore;
@@ -1755,6 +1817,15 @@ public class ExcelImportService
 
             double? score10 = rawScore.HasValue ? (rawScore.Value / maxScore) * 10.0 : null;
 
+            // Bất biến: lượt VALID bắt buộc phải có điểm (kể cả 0); nếu trống điểm thì hạ xuống UNKNOWN để không vi phạm tổng phân vùng 4 nhóm
+            if (status == SubmissionStatuses.Valid && !score10.HasValue)
+            {
+                status = SubmissionStatuses.Unknown;
+                reason = "Trạng thái hợp lệ nhưng thiếu điểm trong nguồn (cần rà soát)";
+                result.Warnings.Add(
+                    $"Tab '{ws.Name}', dòng {r}: Lượt '{subCode}' (đề '{examCode}') có trạng thái hợp lệ (VALID) nhưng trống điểm; đã chuyển sang trạng thái 'Chưa xác định' (UNKNOWN) để rà soát.");
+            }
+
             var subjectText = NullIfWhiteSpace(colSubject.HasValue ? GetCellText(ws.Cell(r, colSubject.Value)) : null);
             if (!string.IsNullOrWhiteSpace(subjectText) && exam.Subject == "Chưa phân môn")
                 exam.Subject = subjectText;
@@ -1837,7 +1908,7 @@ public class ExcelImportService
         var colCorrectAns = FindCol(headers, "dapandung", "correct_answer");
         var colStudentChoice = FindCol(headers, "hocsinhchon", "student_choice");
 
-        if (colSubCode is null || (colQCode is null && colOrder is null) || colEarned is null)
+        if (colSubCode is null || (colQCode is null && colOrder is null && colContent is null) || colEarned is null)
         {
             result.Errors.Add($"Tab '{ws.Name}' (dòng 1): Thiếu cột bắt buộc ('MaLuotLam'/'Mã bài', 'MaCau'/'Câu', 'DiemDat'/'Điểm câu'). Cách sửa: Kiểm tra lại tiêu đề dòng 1 của tab BaiLam.");
             return;
@@ -1846,6 +1917,7 @@ public class ExcelImportService
         if (colMax is null && examScoringMap.Count == 0)
             result.SourceLimitations.Add("Tab 'BaiLam' chưa có cột 'DiemToiDa': Hệ thống tạm suy diễn điểm tối đa của mỗi câu theo dạng câu hoặc mặc định 1,0.");
 
+        var usedPositionalFallbackExams = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var lastRow = ws.LastRowUsed()?.RowNumber() ?? 1;
         for (int r = 2; r <= lastRow; r++)
         {
@@ -1868,6 +1940,8 @@ public class ExcelImportService
             if (colOrder.HasValue && TryParseDouble(ws.Cell(r, colOrder.Value), out var ordD))
                 order = (int)Math.Round(ordD);
 
+            var content = NullIfWhiteSpace(colContent.HasValue ? GetCellText(ws.Cell(r, colContent.Value)) : null);
+
             // Map bank_question_index from BaiDangLam's "q" array if available
             int? bankQuestionIndex = null;
             if (order >= 1 &&
@@ -1885,9 +1959,19 @@ public class ExcelImportService
                     ? examRef.BankCode!
                     : submission.ExamCode;
 
-                qCode = bankQuestionIndex.HasValue
-                    ? $"{prefix}-Q{bankQuestionIndex.Value + 1:D4}"
-                    : $"{submission.ExamCode}-C{order:D2}";
+                if (bankQuestionIndex.HasValue)
+                {
+                    qCode = $"{prefix}-Q{bankQuestionIndex.Value + 1:D4}";
+                }
+                else if (!string.IsNullOrWhiteSpace(content))
+                {
+                    qCode = $"{submission.ExamCode}-Q{ComputeStemHash8(content)}";
+                }
+                else
+                {
+                    qCode = $"{submission.ExamCode}-C{order:D2}";
+                    usedPositionalFallbackExams.Add(submission.ExamCode);
+                }
             }
 
             if (!TryParseDouble(ws.Cell(r, colEarned.Value), out var earned) || earned < 0)
@@ -1899,7 +1983,6 @@ public class ExcelImportService
             var qType = NullIfWhiteSpace(colQType.HasValue ? GetCellText(ws.Cell(r, colQType.Value)) : null);
             var cogLevel = NullIfWhiteSpace(colCogLevel.HasValue ? GetCellText(ws.Cell(r, colCogLevel.Value)) : null);
             var topic = NullIfWhiteSpace(colTopic.HasValue ? GetCellText(ws.Cell(r, colTopic.Value)) : null);
-            var content = NullIfWhiteSpace(colContent.HasValue ? GetCellText(ws.Cell(r, colContent.Value)) : null);
             var optionsText = NullIfWhiteSpace(colOptions.HasValue ? GetCellText(ws.Cell(r, colOptions.Value)) : null);
             var correctAns = NullIfWhiteSpace(colCorrectAns.HasValue ? GetCellText(ws.Cell(r, colCorrectAns.Value)) : null);
             var studentChoice = NullIfWhiteSpace(colStudentChoice.HasValue ? GetCellText(ws.Cell(r, colStudentChoice.Value)) : null);
@@ -1988,6 +2071,22 @@ public class ExcelImportService
                     answerItemsByKey[key] = subItems;
             }
         }
+
+        if (usedPositionalFallbackExams.Count > 0)
+        {
+            var examList = string.Join(", ", usedPositionalFallbackExams.OrderBy(x => x, StringComparer.OrdinalIgnoreCase));
+            result.SourceLimitations.Add(
+                $"Tab '{ws.Name}' thiếu cả 'MaCau', ánh xạ ngân hàng và 'Nội dung câu' (đề: {examList}): Hệ thống tạm gán mã câu theo vị trí hiển thị; nếu đề có trộn thứ tự câu hỏi, chỉ số độ khó và độ phân biệt (Pearson r) có thể bị ảnh hưởng.");
+        }
+    }
+
+    private static string ComputeStemHash8(string questionContent)
+    {
+        var normalized = RxWhitespace.Replace(
+            questionContent.Trim().Normalize(NormalizationForm.FormC).ToLowerInvariant(),
+            " ");
+        var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
+        return Convert.ToHexString(hashBytes, 0, 4);
     }
 
     private static List<SubmissionAnswerItemEntity> ParseTrueFalseAnswerItems(
@@ -2138,10 +2237,11 @@ public class ExcelImportService
         if (cell.DataType == XLDataType.Number)
         {
             value = cell.GetDouble();
-            return true;
+            return double.IsFinite(value);
         }
         var text = cell.GetFormattedString().Trim().Replace(',', '.');
-        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+            && double.IsFinite(value);
     }
 
     private static bool TryParseInt(IXLCell cell, out int value)

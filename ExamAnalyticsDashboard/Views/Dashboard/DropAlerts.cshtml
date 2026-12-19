@@ -26,7 +26,7 @@
     <div class="ed-page-title-group">
         <h1 class="ed-page-title">Cảnh báo tụt điểm</h1>
         <p class="ed-page-subtitle">
-            Quy đổi thang 10 trong cùng <strong>môn</strong> &amp; <strong>nhóm bài tương đương</strong>. Cảnh báo bật khi điểm thấp hơn trung bình 3 bài hợp lệ liền trước <strong>≥ 1,0 điểm</strong> trong <strong>2 lần liên tiếp</strong> (tối thiểu 5 bài hợp lệ; loại trừ bài bị khóa, chưa nộp, chưa xác định).
+            Quy đổi thang 10 trong cùng <strong>môn</strong> &amp; <strong>nhóm bài tương đương</strong>. Cảnh báo bật khi <strong>2 bài gần nhất liên tiếp thấp hơn mức nền</strong> (trung bình 3 bài hợp lệ liền trước) từ <strong>≥ 1,0 điểm</strong> (tối thiểu 5 bài hợp lệ; loại trừ bài bị khóa, chưa nộp, chưa xác định).
         </p>
     </div>
 </header>
@@ -66,6 +66,22 @@
     </div>
 </form>
 
+@if (Model.IsInferredGroup)
+{
+    <div class="ed-alert is-amber" role="status" aria-label="Lưu ý nhóm bài suy luận tự động">
+        <svg class="ed-icon" aria-hidden="true"><use href="#alert" /></svg>
+        <div class="ed-alert-body">
+            <div class="ed-row">
+                <strong>Nhóm bài tương đương được suy luận từ cột <code>Loại</code></strong>
+                <span class="ed-badge is-amber">Cần xác nhận độ tương đương</span>
+            </div>
+            <p>
+                Nhóm bài <strong>@Model.SelectedEquivalentGroup</strong> được hệ thống suy luận tự động từ cột <code>Loại</code>. Giáo viên nên xác nhận các đề kiểm tra trong nhóm có độ khó tương đương trước khi kết luận học sinh giảm sút thực sự.
+            </p>
+        </div>
+    </div>
+}
+
 @if (Model.DataLimitations.Any())
 {
     <div class="ed-alert is-info" role="region" aria-label="Giới hạn dữ liệu nguồn">
@@ -97,7 +113,7 @@ else if (Model.MonitoredStudents.Any())
         <article class="ed-kpi-card is-rose is-accent-left">
             <h2 class="ed-kpi-label">Học sinh đang bật cảnh báo</h2>
             <p class="ed-kpi-value">@Model.Alerts.Count</p>
-            <p class="ed-kpi-sub">Giảm ≥ 1,0 điểm trong 2 lần liên tiếp</p>
+            <p class="ed-kpi-sub">2 bài gần nhất liên tiếp thấp hơn mức nền ≥ 1,0 đ</p>
         </article>
 
         <article class="ed-kpi-card is-primary is-accent-left">
@@ -113,16 +129,82 @@ else if (Model.MonitoredStudents.Any())
         </article>
     </section>
 
+    @if (Model.Alerts.Any())
+    {
+        <section class="ed-card" aria-label="Thẻ cảnh báo tụt điểm cần chú ý">
+            <header class="ed-card-header">
+                <div class="ed-stack" style="gap: 2px;">
+                    <h2 class="ed-card-title">Học sinh đang bật cảnh báo (@Model.Alerts.Count)</h2>
+                    <p class="ed-card-meta">
+                        Đối chiếu <strong>STT + Lớp</strong> với tab <code>DanhSachLop</code> để xác định nhanh học sinh cần hỗ trợ.
+                    </p>
+                </div>
+                @if (Model.IsInferredGroup)
+                {
+                    <span class="ed-badge is-amber">Nhóm suy luận từ cột Loại</span>
+                }
+            </header>
+            <div class="ed-card-body">
+                <div class="ed-grid-2" style="gap: 14px;">
+                    @foreach (var alert in Model.Alerts)
+                    {
+                        var monitoredIdx = Model.MonitoredStudents.FindIndex(x =>
+                            x.StudentPseudoId == alert.StudentPseudoId && x.ClassCode == alert.ClassCode);
+                        var alertDetailId = monitoredIdx >= 0 ? $"student-detail-{monitoredIdx}" : null;
+
+                        <article class="ed-kpi-card is-rose is-accent-left" style="padding: 16px; gap: 10px;">
+                            <div class="ed-detail-header">
+                                <div class="ed-row">
+                                    <span class="ed-badge is-primary">STT @(alert.StudentOrder?.ToString() ?? "—")</span>
+                                    <span class="ed-badge is-slate">@alert.ClassCode</span>
+                                    <span class="ed-code">@alert.StudentPseudoId</span>
+                                </div>
+                                <span class="ed-badge is-rose">
+                                    <span class="ed-badge-dot" aria-hidden="true"></span>
+                                    2 bài gần nhất liên tiếp thấp hơn mức nền
+                                </span>
+                            </div>
+                            <p class="ed-text-subtle" style="font-size: 13px; line-height: 19px;">
+                                @alert.TriggerReason
+                            </p>
+                            @if (alertDetailId is not null)
+                            {
+                                <div class="ed-row" style="justify-content: flex-end;">
+                                    <button type="button"
+                                            class="ed-btn ed-btn-secondary ed-btn-sm"
+                                            data-jump-student="@alertDetailId">
+                                        <span>Xem chi tiết lịch sử</span>
+                                        <svg class="ed-icon is-sm" aria-hidden="true"><use href="#arrow-right" /></svg>
+                                    </button>
+                                </div>
+                            }
+                        </article>
+                    }
+                </div>
+            </div>
+        </section>
+    }
+
     <section class="ed-card" aria-label="Danh sách học sinh theo dõi">
         <header class="ed-card-header">
-            <h2 class="ed-card-title">Danh sách học sinh theo dõi (Mã ẩn danh HMAC)</h2>
-            <p class="ed-card-meta">@Model.Alerts.Count cảnh báo · @Model.MonitoredStudents.Count học sinh</p>
+            <div class="ed-stack" style="gap: 2px;">
+                <h2 class="ed-card-title">Danh sách học sinh theo dõi (Mã giả danh HMAC)</h2>
+                <p class="ed-card-meta">Hiển thị kèm STT trong lớp để đối chiếu trực tiếp với <code>DanhSachLop</code></p>
+            </div>
+            <div class="ed-row">
+                @if (Model.IsInferredGroup)
+                {
+                    <span class="ed-badge is-amber">Suy luận từ cột Loại</span>
+                }
+                <p class="ed-card-meta">@Model.Alerts.Count cảnh báo · @Model.MonitoredStudents.Count học sinh</p>
+            </div>
         </header>
 
         <div class="ed-table-wrap">
             <table class="ed-table">
                 <thead>
                     <tr>
+                        <th scope="col">STT</th>
                         <th scope="col">Mã học sinh</th>
                         <th scope="col">Lớp</th>
                         <th scope="col" class="ed-num">TB 3 bài trước</th>
@@ -160,6 +242,9 @@ else if (Model.MonitoredStudents.Any())
                         var rowClass = isExpanded ? "is-expanded" : (st.IsAlertActive ? "is-danger" : "");
 
                         <tr class="@rowClass">
+                            <td class="ed-tabular">
+                                <span class="ed-badge is-primary">STT @(st.StudentOrder?.ToString() ?? "—")</span>
+                            </td>
                             <td class="ed-code">@st.StudentPseudoId</td>
                             <td class="ed-text-subtle">@st.ClassCode</td>
                             <td class="ed-num">
@@ -246,16 +331,16 @@ else if (Model.MonitoredStudents.Any())
                         </tr>
 
                         <tr id="@detailId" class="ed-detail-row" hidden="@(!isExpanded)" data-student-index="@i">
-                            <td colspan="7">
+                            <td colspan="8">
                                 <div class="ed-detail-panel">
                                     <div class="ed-detail-header">
                                         <div class="ed-row">
                                             <h3 class="ed-card-title">
-                                                Lịch sử @st.ValidExamCount bài hợp lệ — @st.StudentPseudoId
+                                                Lịch sử @st.ValidExamCount bài hợp lệ — STT @(st.StudentOrder?.ToString() ?? "—") · @st.ClassCode · @st.StudentPseudoId
                                             </h3>
                                             @if (st.IsAlertActive)
                                             {
-                                                <span class="ed-badge is-rose">Giảm 2 lần liên tiếp</span>
+                                                <span class="ed-badge is-rose">2 bài gần nhất liên tiếp thấp hơn mức nền</span>
                                             }
                                             @if (st.ExcludedAttemptCount > 0)
                                             {
@@ -287,7 +372,7 @@ else if (Model.MonitoredStudents.Any())
                                                     <th scope="col" class="ed-num">Điểm (/10)</th>
                                                     <th scope="col">3 điểm làm mốc trước đó</th>
                                                     <th scope="col" class="ed-num">TB 3 bài mốc</th>
-                                                    <th scope="col" class="ed-num">Mức giảm</th>
+                                                    <th scope="col" class="ed-num">Chênh lệch nền</th>
                                                     <th scope="col">Kết luận tại bài</th>
                                                 </tr>
                                             </thead>
@@ -333,12 +418,12 @@ else if (Model.MonitoredStudents.Any())
                                                             {
                                                                 <span class="ed-badge is-rose">
                                                                     <span class="ed-badge-dot" aria-hidden="true"></span>
-                                                                    Bật cảnh báo (lần 2 liên tiếp ≥ 1,0 đ)
+                                                                    Bật cảnh báo (2 bài liên tiếp thấp hơn mức nền ≥ 1,0 đ)
                                                                 </span>
                                                             }
                                                             else if (step.IsDropAtLeastOnePoint)
                                                             {
-                                                                <span class="ed-badge is-amber">Giảm ≥ 1,0 đ (lần 1)</span>
+                                                                <span class="ed-badge is-amber">Thấp hơn mức nền ≥ 1,0 đ (lần 1)</span>
                                                             }
                                                             else if (step.BaselineAverage.HasValue)
                                                             {
@@ -471,6 +556,21 @@ else
                 if (!(row instanceof HTMLElement)) return;
                 const idx = Number(row.getAttribute('data-student-index'));
                 if (!Number.isNaN(idx)) renderStudentChart(idx);
+            });
+
+            // Jump from alert highlight card to student history detail row
+            document.querySelectorAll('[data-jump-student]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    const targetId = btn.getAttribute('data-jump-student');
+                    if (!targetId) return;
+                    const detailRow = document.getElementById(targetId);
+                    if (!detailRow) return;
+                    if (detailRow.hidden) {
+                        const toggleBtn = document.querySelector(`[data-expand-target="${targetId}"]`);
+                        if (toggleBtn instanceof HTMLElement) toggleBtn.click();
+                    }
+                    detailRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                });
             });
         })();
     </script>

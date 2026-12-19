@@ -1,0 +1,817 @@
+using ExamAnalyticsDashboard.Models;
+using ExamAnalyticsDashboard.Tests.TestHelpers;
+using Microsoft.EntityFrameworkCore;
+
+namespace ExamAnalyticsDashboard.Tests;
+
+public class ExcelImportServiceTests
+{
+    private const string RealSampleWorkbookPath =
+        @"e:\CNTT\THUC_TAP\output\DuLieuMau_Chuan1.12.0_5Lop_3Khoi_5De.xlsx";
+
+    [Fact]
+    public async Task Import_ValidZeroScore_PreservedAsValidCountAndValidZeroCount()
+    {
+        using var scope = new TestDatabaseScope();
+
+        using var wbStream = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop",
+                new[] { "MaLop", "TenLop", "NamHoc", "MaHS", "STT", "DangHoc" },
+                new object?[][]
+                {
+                    new object?[] { "10A1", "Lớp 10A1", "2025-2026", "HS001", 1, 1 },
+                    new object?[] { "10A1", "Lớp 10A1", "2025-2026", "HS002", 2, 1 },
+                    new object?[] { "10A1", "Lớp 10A1", "2025-2026", "HS003", 3, 1 }
+                })
+            .AddSheet("DanhSachBai",
+                new[] { "MaDe", "TenDe", "Lop", "Mon", "NhomTuongDuong", "LoaiBai", "ThangDiem", "NgayThi" },
+                new object?[][]
+                {
+                    new object?[] { "KT01", "Kiểm tra TX1", "10A1", "Tin học 10", "TX-15P", "Thường xuyên", 10, "2026-10-01" }
+                })
+            .AddSheet("KetQua",
+                new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "ThangDiem", "TrangThai", "LyDoKhoa", "ThoiDiemNop", "LuotChinhThuc" },
+                new object?[][]
+                {
+                    new object?[] { "SUB-01", "KT01", "10A1", "HS001", 0.0, 10, "VALID", "", "2026-10-01 08:15", 1 },
+                    new object?[] { "SUB-02", "KT01", "10A1", "HS002", 8.0, 10, "VALID", "", "2026-10-01 08:15", 1 }
+                    // HS003 did not submit
+                })
+            .ToMemoryStream();
+
+        using (var db = scope.CreateContext())
+        {
+            var importService = scope.CreateImportService(db);
+            var result = await importService.ImportWorkbookAsync(wbStream, "valid_zero.xlsx", replaceExisting: true);
+            Assert.True(result.Success, string.Join(" | ", result.Errors));
+            Assert.Equal(2, result.SubmissionsUpserted);
+            Assert.Equal(0, result.LockedOrInvalidCount);
+            Assert.Equal(0, result.UnknownStatusCount);
+        }
+
+        using (var verifyDb = scope.CreateContext())
+        {
+            var analytics = scope.CreateAnalyticsService(verifyDb);
+            var vm = await analytics.GetScoreDistributionAsync("KT01", "10A1");
+
+            Assert.Equal(3, vm.AssignedCount);
+            Assert.Equal(2, vm.ValidCount);
+            Assert.Equal(1, vm.ValidZeroCount);
+            Assert.Equal(0, vm.LockedOrInvalidCount);
+            Assert.Equal(1, vm.NotSubmittedCount);
+            Assert.Equal(0, vm.UnknownCount);
+            Assert.Equal(vm.AssignedCount, vm.ValidCount + vm.LockedOrInvalidCount + vm.NotSubmittedCount + vm.UnknownCount);
+
+            Assert.Equal(1, vm.Distribution[0].StudentCount); // [0, 1) includes valid zero
+            Assert.Equal(1, vm.Distribution[8].StudentCount); // [8, 9) includes 8.0
+            Assert.Equal(2, vm.Distribution.Sum(b => b.StudentCount));
+            Assert.NotNull(vm.AverageScore);
+            Assert.Equal(4.0, vm.AverageScore!.Value, 4);
+        }
+    }
+
+    [Fact]
+    public async Task Import_LockedZeroScore_In1_12_0_EvalMode_ClassifiedAsLockedAndExcludedFromDistribution()
+    {
+        using var scope = new TestDatabaseScope();
+
+        // Bộ trắc nghiệm 1.12.0 KetQua format: no TrangThai column; uses Cách đánh giá containing "BỊ KHÓA 0 điểm"
+        using var wbStream = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop",
+                new[] { "Lớp", "STT", "Mã học sinh" },
+                new object?[][]
+                {
+                    new object?[] { "10A1", 1, "HS001" },
+                    new object?[] { "10A1", 2, "HS002" }
+                })
+            .AddSheet("DanhSachBai",
+                new[] { "Mã đề", "Tên bài", "Lớp", "Môn", "Loại", "Ngày tạo" },
+                new object?[][]
+                {
+                    new object?[] { "KT01", "Kiểm tra số 1", "10A1", "Tin học 10", "Kiểm tra lấy điểm", "2026-10-01" }
+                })
+            .AddSheet("KetQua",
+                new[] { "Mã bài", "Mã đề", "Lớp", "Mã học sinh", "Điểm (/10)", "Cách đánh giá", "Thời điểm nộp" },
+                new object?[][]
+                {
+                    new object?[] { "SUB-LOCK", "KT01", "10A1", "10A1|HS001", 0.0, "Kiểm tra - BỊ KHÓA 0 điểm (rời màn hình 3 lần)", "2026-10-01 08:10" },
+                    new object?[] { "SUB-OK", "KT01", "10A1", "10A1|HS002", 7.5, "Kiểm tra lấy điểm", "2026-10-01 08:15" }
+                })
+            .ToMemoryStream();
+
+        using (var db = scope.CreateContext())
+        {
+            var result = await scope.CreateImportService(db).ImportWorkbookAsync(wbStream, "locked_1120.xlsx");
+            Assert.True(result.Success, string.Join(" | ", result.Errors));
+            Assert.Equal(1, result.LockedOrInvalidCount);
+        }
+
+        using (var verifyDb = scope.CreateContext())
+        {
+            var lockedSub = await verifyDb.Submissions.SingleAsync(s => s.SubmissionCode == "SUB-LOCK");
+            Assert.Equal(SubmissionStatuses.Locked, lockedSub.Status);
+            Assert.False(string.IsNullOrWhiteSpace(lockedSub.InvalidReason));
+
+            var vm = await scope.CreateAnalyticsService(verifyDb).GetScoreDistributionAsync("KT01", "10A1");
+            Assert.Equal(2, vm.AssignedCount);
+            Assert.Equal(1, vm.ValidCount);
+            Assert.Equal(0, vm.ValidZeroCount);
+            Assert.Equal(1, vm.LockedOrInvalidCount);
+            Assert.Equal(0, vm.NotSubmittedCount);
+            Assert.Equal(0, vm.UnknownCount);
+            Assert.Equal(vm.AssignedCount, vm.ValidCount + vm.LockedOrInvalidCount + vm.NotSubmittedCount + vm.UnknownCount);
+
+            // Locked zero MUST be excluded from [0, 1) bucket and from mean score
+            Assert.Equal(0, vm.Distribution[0].StudentCount);
+            Assert.Equal(1, vm.Distribution.Sum(b => b.StudentCount));
+            Assert.Equal(7.5, vm.AverageScore!.Value, 4);
+            Assert.Single(vm.NonValidSubmissions);
+            Assert.Equal(SubmissionStatuses.Locked, vm.NonValidSubmissions[0].Status);
+        }
+    }
+
+    [Fact]
+    public async Task Import_LockedZeroScore_ExplicitStatus_ClassifiedAsLockedAndExcludedFromDistribution()
+    {
+        using var scope = new TestDatabaseScope();
+
+        using var wbStream = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop",
+                new[] { "MaLop", "MaHS", "STT" },
+                new object?[][]
+                {
+                    new object?[] { "10A1", "HS001", 1 },
+                    new object?[] { "10A1", "HS002", 2 }
+                })
+            .AddSheet("DanhSachBai",
+                new[] { "MaDe", "TenDe", "Lop", "Mon", "ThangDiem", "NgayThi" },
+                new object?[][]
+                {
+                    new object?[] { "KT01", "Kiểm tra TX1", "10A1", "Tin học 10", 10, "2026-10-01" }
+                })
+            .AddSheet("KetQua",
+                new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "TrangThai", "LyDoKhoa" },
+                new object?[][]
+                {
+                    new object?[] { "SUB-L1", "KT01", "10A1", "HS001", 0.0, "LOCKED", "BỊ KHÓA 0 điểm" },
+                    new object?[] { "SUB-V1", "KT01", "10A1", "HS002", 9.0, "VALID", "" }
+                })
+            .ToMemoryStream();
+
+        using (var db = scope.CreateContext())
+        {
+            var result = await scope.CreateImportService(db).ImportWorkbookAsync(wbStream, "locked_explicit.xlsx");
+            Assert.True(result.Success, string.Join(" | ", result.Errors));
+        }
+
+        using (var verifyDb = scope.CreateContext())
+        {
+            var vm = await scope.CreateAnalyticsService(verifyDb).GetScoreDistributionAsync("KT01", "10A1");
+            Assert.Equal(1, vm.ValidCount);
+            Assert.Equal(0, vm.ValidZeroCount);
+            Assert.Equal(1, vm.LockedOrInvalidCount);
+            Assert.Equal(0, vm.Distribution[0].StudentCount);
+            Assert.Equal(9.0, vm.AverageScore!.Value, 4);
+        }
+    }
+
+    [Fact]
+    public async Task Import_VietnameseDecimalScores_ParsedAccurately()
+    {
+        using var scope = new TestDatabaseScope();
+
+        using var wbStream = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop",
+                new[] { "MaLop", "MaHS" },
+                new object?[][]
+                {
+                    new object?[] { "10A1", "HS001" },
+                    new object?[] { "10A1", "HS002" }
+                })
+            .AddSheet("DanhSachBai",
+                new[] { "MaDe", "TenDe", "Lop", "Mon", "ThangDiem", "NgayThi" },
+                new object?[][]
+                {
+                    new object?[] { "KT01", "Kiểm tra thập phân", "10A1", "Tin học 10", 10, "2026-10-01" }
+                })
+            .AddSheet("KetQua",
+                new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "ThangDiem", "TrangThai" },
+                new object?[][]
+                {
+                    new object?[] { "SUB-1", "KT01", "10A1", "HS001", "0,25", "10", "VALID" },
+                    new object?[] { "SUB-2", "KT01", "10A1", "HS002", "8,75", "10", "VALID" }
+                })
+            .AddSheet("BaiLam",
+                new[] { "MaLuotLam", "MaCau", "ViTri", "DiemDat", "DiemToiDa" },
+                new object?[][]
+                {
+                    new object?[] { "SUB-1", "Q1", 1, "0,25", "1,0" },
+                    new object?[] { "SUB-2", "Q1", 1, "0,5", "1,0" }
+                })
+            .ToMemoryStream();
+
+        using (var db = scope.CreateContext())
+        {
+            var result = await scope.CreateImportService(db).ImportWorkbookAsync(wbStream, "vn_decimal.xlsx");
+            Assert.True(result.Success, string.Join(" | ", result.Errors));
+        }
+
+        using (var verifyDb = scope.CreateContext())
+        {
+            var sub1 = await verifyDb.Submissions.SingleAsync(s => s.SubmissionCode == "SUB-1");
+            var sub2 = await verifyDb.Submissions.SingleAsync(s => s.SubmissionCode == "SUB-2");
+            Assert.Equal(0.25, sub1.RawScore!.Value, 6);
+            Assert.Equal(0.25, sub1.Score10!.Value, 6);
+            Assert.Equal(8.75, sub2.RawScore!.Value, 6);
+            Assert.Equal(8.75, sub2.Score10!.Value, 6);
+
+            var ans1 = await verifyDb.SubmissionAnswers.SingleAsync(a => a.SubmissionCode == "SUB-1");
+            var ans2 = await verifyDb.SubmissionAnswers.SingleAsync(a => a.SubmissionCode == "SUB-2");
+            Assert.Equal(0.25, ans1.EarnedScore, 6);
+            Assert.Equal(0.5, ans2.EarnedScore, 6);
+        }
+    }
+
+    [Fact]
+    public async Task Import_OutOfRangeScore_RejectedWithErrorAndFullRollback()
+    {
+        using var scope = new TestDatabaseScope();
+
+        // Step 1: Seed valid baseline data
+        using (var validStream = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop", new[] { "MaLop", "MaHS" }, new object?[][]
+            {
+                new object?[] { "10A1", "HS001" }
+            })
+            .AddSheet("DanhSachBai", new[] { "MaDe", "TenDe", "Lop", "Mon", "ThangDiem", "NgayThi" }, new object?[][]
+            {
+                new object?[] { "KT-BASE", "Đề gốc", "10A1", "Tin học 10", 10, "2026-09-01" }
+            })
+            .AddSheet("KetQua", new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "ThangDiem", "TrangThai" }, new object?[][]
+            {
+                new object?[] { "SUB-BASE", "KT-BASE", "10A1", "HS001", 8.0, 10, "VALID" }
+            })
+            .ToMemoryStream())
+        {
+            using var db = scope.CreateContext();
+            var seedRes = await scope.CreateImportService(db).ImportWorkbookAsync(validStream, "base.xlsx");
+            Assert.True(seedRes.Success, string.Join(" | ", seedRes.Errors));
+        }
+
+        // Step 2: Attempt to import invalid workbook with score 11 on scale 10
+        using (var invalidStream = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop", new[] { "MaLop", "MaHS" }, new object?[][]
+            {
+                new object?[] { "10A1", "HS001" },
+                new object?[] { "10A1", "HS002" }
+            })
+            .AddSheet("DanhSachBai", new[] { "MaDe", "TenDe", "Lop", "Mon", "ThangDiem", "NgayThi" }, new object?[][]
+            {
+                new object?[] { "KT-BAD", "Đề lỗi điểm", "10A1", "Tin học 10", 10, "2026-10-01" }
+            })
+            .AddSheet("KetQua", new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "ThangDiem", "TrangThai" }, new object?[][]
+            {
+                new object?[] { "SUB-OK2", "KT-BAD", "10A1", "HS001", 7.0, 10, "VALID" },
+                new object?[] { "SUB-BAD", "KT-BAD", "10A1", "HS002", 11.0, 10, "VALID" }
+            })
+            .ToMemoryStream())
+        {
+            using var db = scope.CreateContext();
+            var badRes = await scope.CreateImportService(db).ImportWorkbookAsync(invalidStream, "out_of_range.xlsx", replaceExisting: false);
+            Assert.False(badRes.Success);
+            Assert.NotEmpty(badRes.Errors);
+            Assert.Contains(badRes.Errors, e => e.Contains("11") && e.Contains("10"));
+        }
+
+        // Step 3: Verify full rollback — only original baseline row exists
+        using (var verifyDb = scope.CreateContext())
+        {
+            var exams = await verifyDb.Exams.ToListAsync();
+            var subs = await verifyDb.Submissions.ToListAsync();
+            Assert.Single(exams);
+            Assert.Equal("KT-BASE", exams[0].ExamCode);
+            Assert.Single(subs);
+            Assert.Equal("SUB-BASE", subs[0].SubmissionCode);
+        }
+    }
+
+    [Fact]
+    public async Task Import_DuplicateOfficialSubmissionsInSameWorkbook_Rejected()
+    {
+        using var scope = new TestDatabaseScope();
+
+        using var wbStream = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop", new[] { "MaLop", "MaHS" }, new object?[][]
+            {
+                new object?[] { "10A1", "HS001" }
+            })
+            .AddSheet("DanhSachBai", new[] { "MaDe", "TenDe", "Lop", "Mon", "ThangDiem", "NgayThi" }, new object?[][]
+            {
+                new object?[] { "KT01", "Kiểm tra 1", "10A1", "Tin học 10", 10, "2026-10-01" }
+            })
+            .AddSheet("KetQua", new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "TrangThai", "LuotChinhThuc" }, new object?[][]
+            {
+                new object?[] { "SUB-01", "KT01", "10A1", "HS001", 7.0, "VALID", 1 },
+                new object?[] { "SUB-02", "KT01", "10A1", "HS001", 9.0, "VALID", 1 }
+            })
+            .ToMemoryStream();
+
+        using (var db = scope.CreateContext())
+        {
+            var result = await scope.CreateImportService(db).ImportWorkbookAsync(wbStream, "dup_same_wb.xlsx");
+            Assert.False(result.Success);
+            Assert.NotEmpty(result.Errors);
+            Assert.Contains(result.Errors, e => e.Contains("KT01") && e.Contains("Chính thức", StringComparison.OrdinalIgnoreCase));
+        }
+
+        using (var verifyDb = scope.CreateContext())
+        {
+            Assert.Equal(0, await verifyDb.Submissions.CountAsync());
+        }
+    }
+
+    [Fact]
+    public async Task Import_DuplicateOfficialSubmissionAcrossSequentialIncrementalImports_RejectedAndDbConsistent()
+    {
+        using var scope = new TestDatabaseScope();
+
+        // First incremental import: HS001 submits SUB-001 (official = 1) for KT01
+        using (var wb1 = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop", new[] { "MaLop", "MaHS" }, new object?[][]
+            {
+                new object?[] { "10A1", "HS001" },
+                new object?[] { "10A1", "HS002" }
+            })
+            .AddSheet("DanhSachBai", new[] { "MaDe", "TenDe", "Lop", "Mon", "ThangDiem", "NgayThi" }, new object?[][]
+            {
+                new object?[] { "KT01", "Kiểm tra TX1", "10A1", "Tin học 10", 10, "2026-10-01" }
+            })
+            .AddSheet("KetQua", new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "TrangThai", "LuotChinhThuc" }, new object?[][]
+            {
+                new object?[] { "SUB-001", "KT01", "10A1", "HS001", 8.0, "VALID", 1 }
+            })
+            .ToMemoryStream())
+        {
+            using var db1 = scope.CreateContext();
+            var res1 = await scope.CreateImportService(db1).ImportWorkbookAsync(wb1, "batch1.xlsx", replaceExisting: false);
+            Assert.True(res1.Success, string.Join(" | ", res1.Errors));
+        }
+
+        // Second incremental import (replaceExisting: false):
+        // Same (KT01, HS001) official submission with a DIFFERENT SubmissionCode (SUB-002),
+        // plus another student HS002 (SUB-003) to verify atomic rollback of the whole second batch.
+        using (var wb2 = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop", new[] { "MaLop", "MaHS" }, new object?[][]
+            {
+                new object?[] { "10A1", "HS001" },
+                new object?[] { "10A1", "HS002" }
+            })
+            .AddSheet("DanhSachBai", new[] { "MaDe", "TenDe", "Lop", "Mon", "ThangDiem", "NgayThi" }, new object?[][]
+            {
+                new object?[] { "KT01", "Kiểm tra TX1", "10A1", "Tin học 10", 10, "2026-10-01" }
+            })
+            .AddSheet("KetQua", new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "TrangThai", "LuotChinhThuc" }, new object?[][]
+            {
+                new object?[] { "SUB-002", "KT01", "10A1", "HS001", 9.5, "VALID", 1 },
+                new object?[] { "SUB-003", "KT01", "10A1", "HS002", 7.0, "VALID", 1 }
+            })
+            .ToMemoryStream())
+        {
+            using var db2 = scope.CreateContext();
+            var res2 = await scope.CreateImportService(db2).ImportWorkbookAsync(wb2, "batch2_dup.xlsx", replaceExisting: false);
+            Assert.False(res2.Success);
+            Assert.NotEmpty(res2.Errors);
+            Assert.Contains(res2.Errors, e => e.Contains("KT01", StringComparison.OrdinalIgnoreCase));
+        }
+
+        // Verify DB consistency: still ONLY SUB-001 (score 8.0), ValidCount == 1 (NOT inflated to 2!)
+        using (var verifyDb = scope.CreateContext())
+        {
+            var subs = await verifyDb.Submissions.ToListAsync();
+            Assert.Single(subs);
+            Assert.Equal("SUB-001", subs[0].SubmissionCode);
+            Assert.Equal(8.0, subs[0].Score10!.Value, 4);
+
+            var vm = await scope.CreateAnalyticsService(verifyDb).GetScoreDistributionAsync("KT01", "10A1");
+            Assert.Equal(2, vm.AssignedCount);
+            Assert.Equal(1, vm.ValidCount);
+            Assert.Equal(1, vm.NotSubmittedCount);
+            Assert.Equal(0, vm.LockedOrInvalidCount);
+            Assert.Equal(0, vm.UnknownCount);
+            Assert.Equal(vm.AssignedCount, vm.ValidCount + vm.LockedOrInvalidCount + vm.NotSubmittedCount + vm.UnknownCount);
+        }
+    }
+
+    [Fact]
+    public async Task Import_SameSubmissionCodeAcrossSequentialIncrementalImports_AllowsIdempotentUpsert()
+    {
+        using var scope = new TestDatabaseScope();
+
+        using (var wb1 = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop", new[] { "MaLop", "MaHS" }, new object?[][] { new object?[] { "10A1", "HS001" } })
+            .AddSheet("DanhSachBai", new[] { "MaDe", "TenDe", "Lop", "Mon", "ThangDiem", "NgayThi" }, new object?[][]
+            {
+                new object?[] { "KT01", "Kiểm tra TX1", "10A1", "Tin học 10", 10, "2026-10-01" }
+            })
+            .AddSheet("KetQua", new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "TrangThai", "LuotChinhThuc" }, new object?[][]
+            {
+                new object?[] { "SUB-001", "KT01", "10A1", "HS001", 8.0, "VALID", 1 }
+            })
+            .ToMemoryStream())
+        {
+            using var db1 = scope.CreateContext();
+            var res1 = await scope.CreateImportService(db1).ImportWorkbookAsync(wb1, "upsert1.xlsx", replaceExisting: false);
+            Assert.True(res1.Success, string.Join(" | ", res1.Errors));
+        }
+
+        // Same SubmissionCode (SUB-001) re-imported with updated score -> idempotent upsert allowed
+        using (var wb2 = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop", new[] { "MaLop", "MaHS" }, new object?[][] { new object?[] { "10A1", "HS001" } })
+            .AddSheet("DanhSachBai", new[] { "MaDe", "TenDe", "Lop", "Mon", "ThangDiem", "NgayThi" }, new object?[][]
+            {
+                new object?[] { "KT01", "Kiểm tra TX1", "10A1", "Tin học 10", 10, "2026-10-01" }
+            })
+            .AddSheet("KetQua", new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "TrangThai", "LuotChinhThuc" }, new object?[][]
+            {
+                new object?[] { "SUB-001", "KT01", "10A1", "HS001", 8.5, "VALID", 1 }
+            })
+            .ToMemoryStream())
+        {
+            using var db2 = scope.CreateContext();
+            var res2 = await scope.CreateImportService(db2).ImportWorkbookAsync(wb2, "upsert2.xlsx", replaceExisting: false);
+            Assert.True(res2.Success, string.Join(" | ", res2.Errors));
+        }
+
+        using (var verifyDb = scope.CreateContext())
+        {
+            var subs = await verifyDb.Submissions.ToListAsync();
+            Assert.Single(subs);
+            Assert.Equal("SUB-001", subs[0].SubmissionCode);
+            Assert.Equal(8.5, subs[0].Score10!.Value, 4);
+        }
+    }
+
+    [Fact]
+    public async Task DatabaseSchema_FilteredUniqueIndex_EnforcesOneOfficialSubmissionPerStudentExam()
+    {
+        using var scope = new TestDatabaseScope();
+        using var db = scope.CreateContext();
+
+        db.Submissions.Add(new SubmissionEntity
+        {
+            SubmissionCode = "S1",
+            ExamCode = "EX1",
+            StudentPseudoId = "HS-AAA",
+            ClassCode = "10A1",
+            SubmittedAt = DateTime.UtcNow,
+            Score10 = 8.0,
+            Status = SubmissionStatuses.Valid,
+            IsOfficial = true
+        });
+        // Non-official retakes for the same (ExamCode, StudentPseudoId) MUST still be allowed
+        db.Submissions.Add(new SubmissionEntity
+        {
+            SubmissionCode = "S1-RETAKE-1",
+            ExamCode = "EX1",
+            StudentPseudoId = "HS-AAA",
+            ClassCode = "10A1",
+            SubmittedAt = DateTime.UtcNow,
+            Score10 = 6.0,
+            Status = SubmissionStatuses.Valid,
+            IsOfficial = false
+        });
+        db.Submissions.Add(new SubmissionEntity
+        {
+            SubmissionCode = "S1-RETAKE-2",
+            ExamCode = "EX1",
+            StudentPseudoId = "HS-AAA",
+            ClassCode = "10A1",
+            SubmittedAt = DateTime.UtcNow,
+            Score10 = 7.0,
+            Status = SubmissionStatuses.Valid,
+            IsOfficial = false
+        });
+        await db.SaveChangesAsync();
+
+        // Adding a SECOND official submission for the same (EX1, HS-AAA) MUST violate ix_submissions_official_unique
+        db.Submissions.Add(new SubmissionEntity
+        {
+            SubmissionCode = "S2-OFFICIAL-DUP",
+            ExamCode = "EX1",
+            StudentPseudoId = "HS-AAA",
+            ClassCode = "10A1",
+            SubmittedAt = DateTime.UtcNow,
+            Score10 = 9.0,
+            Status = SubmissionStatuses.Valid,
+            IsOfficial = true
+        });
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task Import_ValidStatusWithBlankScore_DowngradedToUnknownAndPartitionInvariantHolds()
+    {
+        using var scope = new TestDatabaseScope();
+
+        using var wbStream = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop",
+                new[] { "MaLop", "MaHS", "STT" },
+                new object?[][]
+                {
+                    new object?[] { "10A1", "HS001", 1 },
+                    new object?[] { "10A1", "HS002", 2 },
+                    new object?[] { "10A1", "HS003", 3 },
+                    new object?[] { "10A1", "HS004", 4 }
+                })
+            .AddSheet("DanhSachBai",
+                new[] { "MaDe", "TenDe", "Lop", "Mon", "ThangDiem", "NgayThi" },
+                new object?[][]
+                {
+                    new object?[] { "KT01", "Kiểm tra TX1", "10A1", "Tin học 10", 10, "2026-10-01" }
+                })
+            .AddSheet("KetQua",
+                new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "TrangThai", "LyDoKhoa" },
+                new object?[][]
+                {
+                    new object?[] { "SUB-VALID", "KT01", "10A1", "HS001", 8.5, "VALID", "" },
+                    new object?[] { "SUB-BLANK", "KT01", "10A1", "HS002", null, "VALID", "" }, // VALID + blank score!
+                    new object?[] { "SUB-LOCK", "KT01", "10A1", "HS003", 0.0, "LOCKED", "Vi phạm quy chế" }
+                    // HS004 did not submit
+                })
+            .ToMemoryStream();
+
+        using (var db = scope.CreateContext())
+        {
+            var result = await scope.CreateImportService(db).ImportWorkbookAsync(wbStream, "valid_blank_score.xlsx");
+            Assert.True(result.Success, string.Join(" | ", result.Errors));
+            Assert.Equal(1, result.UnknownStatusCount);
+            Assert.NotEmpty(result.Warnings);
+        }
+
+        using (var verifyDb = scope.CreateContext())
+        {
+            var blankSub = await verifyDb.Submissions.SingleAsync(s => s.SubmissionCode == "SUB-BLANK");
+            Assert.Equal(SubmissionStatuses.Unknown, blankSub.Status);
+            Assert.Null(blankSub.Score10);
+            Assert.False(string.IsNullOrWhiteSpace(blankSub.InvalidReason));
+
+            var vm = await scope.CreateAnalyticsService(verifyDb).GetScoreDistributionAsync("KT01", "10A1");
+            Assert.Equal(4, vm.AssignedCount);
+            Assert.Equal(1, vm.ValidCount);
+            Assert.Equal(1, vm.LockedOrInvalidCount);
+            Assert.Equal(1, vm.NotSubmittedCount);
+            Assert.Equal(1, vm.UnknownCount);
+            Assert.Equal(vm.AssignedCount, vm.ValidCount + vm.LockedOrInvalidCount + vm.NotSubmittedCount + vm.UnknownCount);
+
+            // Must NOT silently vanish from StudentRows
+            Assert.Equal(4, vm.StudentRows.Count);
+            var unknownRow = Assert.Single(vm.StudentRows, r => r.Status == SubmissionStatuses.Unknown);
+            Assert.Null(unknownRow.Score10);
+            Assert.Equal("Chưa xác định", unknownRow.StatusLabel);
+        }
+    }
+
+    [Fact]
+    public async Task Import_ShuffledExamWithoutMaCau_MapsIdenticalQuestionTextToSameContentHashQuestionCode()
+    {
+        using var scope = new TestDatabaseScope();
+
+        const string stemAlphaA = "Giao thức nào dùng để truyền tải siêu văn bản trên Web?";
+        const string stemAlphaB = "  Giao thức nào   dùng để truyền tải siêu văn bản trên web? "; // minor whitespace/casing variation
+        const string stemBeta = "Bộ nhớ nào sẽ mất dữ liệu khi tắt nguồn máy tính?";
+
+        // Notice BaiLam has NO MaCau column and workbook has NO BaiDangLam sheet
+        using var wbStream = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop", new[] { "MaLop", "MaHS" }, new object?[][]
+            {
+                new object?[] { "10A1", "HS001" },
+                new object?[] { "10A1", "HS002" },
+                new object?[] { "10A1", "HS003" },
+                new object?[] { "10A1", "HS004" }
+            })
+            .AddSheet("DanhSachBai", new[] { "MaDe", "TenDe", "Lop", "Mon", "ThangDiem", "NgayThi" }, new object?[][]
+            {
+                new object?[] { "KT-SHUF", "Đề trộn câu", "10A1", "Tin học 10", 10, "2026-10-01" }
+            })
+            .AddSheet("KetQua", new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "TrangThai" }, new object?[][]
+            {
+                new object?[] { "SUB-A", "KT-SHUF", "10A1", "HS001", 10.0, "VALID" },
+                new object?[] { "SUB-B", "KT-SHUF", "10A1", "HS002", 5.0, "VALID" },
+                new object?[] { "SUB-C", "KT-SHUF", "10A1", "HS003", 5.0, "VALID" },
+                new object?[] { "SUB-D", "KT-SHUF", "10A1", "HS004", 0.0, "VALID" }
+            })
+            .AddSheet("BaiLam",
+                new[] { "Mã bài", "Câu", "Nội dung câu", "Đáp án đúng", "Học sinh chọn", "Điểm câu", "DiemToiDa" },
+                new object?[][]
+                {
+                    // Student A: Q1 = Alpha, Q2 = Beta
+                    new object?[] { "SUB-A", 1, stemAlphaA, "A. HTTP", "A. HTTP", 1.0, 1.0 },
+                    new object?[] { "SUB-A", 2, stemBeta, "B. RAM", "B. RAM", 1.0, 1.0 },
+                    // Student B (shuffled!): Q1 = Beta, Q2 = Alpha (with whitespace/case diff)
+                    new object?[] { "SUB-B", 1, stemBeta, "B. RAM", "C. ROM", 0.0, 1.0 },
+                    new object?[] { "SUB-B", 2, stemAlphaB, "A. HTTP", "A. HTTP", 1.0, 1.0 },
+                    // Student C: Q1 = Alpha, Q2 = Beta
+                    new object?[] { "SUB-C", 1, stemAlphaA, "A. HTTP", "A. HTTP", 1.0, 1.0 },
+                    new object?[] { "SUB-C", 2, stemBeta, "B. RAM", "C. ROM", 0.0, 1.0 },
+                    // Student D (shuffled!): Q1 = Beta, Q2 = Alpha
+                    new object?[] { "SUB-D", 1, stemBeta, "B. RAM", "C. ROM", 0.0, 1.0 },
+                    new object?[] { "SUB-D", 2, stemAlphaA, "A. HTTP", "D. FTP", 0.0, 1.0 }
+                })
+            .ToMemoryStream();
+
+        using (var db = scope.CreateContext())
+        {
+            var result = await scope.CreateImportService(db).ImportWorkbookAsync(wbStream, "shuffled_no_macau.xlsx");
+            Assert.True(result.Success, string.Join(" | ", result.Errors));
+            Assert.Equal(8, result.AnswersUpserted);
+        }
+
+        using (var verifyDb = scope.CreateContext())
+        {
+            var answers = await verifyDb.SubmissionAnswers.ToListAsync();
+            Assert.Equal(8, answers.Count);
+
+            var subAQ1 = answers.Single(a => a.SubmissionCode == "SUB-A" && a.DisplayOrder == 1);
+            var subAQ2 = answers.Single(a => a.SubmissionCode == "SUB-A" && a.DisplayOrder == 2);
+            var subBQ1 = answers.Single(a => a.SubmissionCode == "SUB-B" && a.DisplayOrder == 1);
+            var subBQ2 = answers.Single(a => a.SubmissionCode == "SUB-B" && a.DisplayOrder == 2);
+
+            // Identical stems at swapped positions MUST map to the EXACT SAME content-hash QuestionCode
+            Assert.Equal(subAQ1.QuestionCode, subBQ2.QuestionCode);
+            Assert.Equal(subAQ2.QuestionCode, subBQ1.QuestionCode);
+            Assert.NotEqual(subAQ1.QuestionCode, subAQ2.QuestionCode);
+
+            // Must NOT fall back to positional codes KT-SHUF-C01 / KT-SHUF-C02
+            Assert.DoesNotContain("-C01", subAQ1.QuestionCode, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("-C02", subAQ2.QuestionCode, StringComparison.OrdinalIgnoreCase);
+
+            // Analytics item analysis MUST see exactly 2 questions, each attempted by all 4 students
+            var itemVm = await scope.CreateAnalyticsService(verifyDb).GetItemAnalysisAsync("KT-SHUF", null, null);
+            Assert.Equal(2, itemVm.Questions.Count);
+            Assert.All(itemVm.Questions, q => Assert.Equal(4, q.AttemptCount));
+
+            var alphaRow = itemVm.Questions.Single(q => q.QuestionCode == subAQ1.QuestionCode);
+            var betaRow = itemVm.Questions.Single(q => q.QuestionCode == subAQ2.QuestionCode);
+            Assert.Equal(0.75, alphaRow.DifficultyIndex!.Value, 4); // 3/4 correct
+            Assert.Equal(0.25, betaRow.DifficultyIndex!.Value, 4);  // 1/4 correct
+        }
+    }
+
+    [Fact]
+    public async Task Import_WithoutMaCauAndWithoutQuestionContent_FallsBackToPositionalWithLimitation()
+    {
+        using var scope = new TestDatabaseScope();
+
+        using var wbStream = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop", new[] { "MaLop", "MaHS" }, new object?[][] { new object?[] { "10A1", "HS001" } })
+            .AddSheet("DanhSachBai", new[] { "MaDe", "TenDe", "Lop", "Mon", "ThangDiem", "NgayThi" }, new object?[][]
+            {
+                new object?[] { "KT-POS", "Đề thiếu mã và nội dung", "10A1", "Tin học 10", 10, "2026-10-01" }
+            })
+            .AddSheet("KetQua", new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "TrangThai" }, new object?[][]
+            {
+                new object?[] { "SUB-1", "KT-POS", "10A1", "HS001", 10.0, "VALID" }
+            })
+            .AddSheet("BaiLam", new[] { "Mã bài", "Câu", "Điểm câu", "DiemToiDa" }, new object?[][]
+            {
+                new object?[] { "SUB-1", 1, 1.0, 1.0 }
+            })
+            .ToMemoryStream();
+
+        using var db = scope.CreateContext();
+        var result = await scope.CreateImportService(db).ImportWorkbookAsync(wbStream, "positional_fallback.xlsx");
+        Assert.True(result.Success, string.Join(" | ", result.Errors));
+        Assert.NotEmpty(result.SourceLimitations);
+        Assert.Contains(result.SourceLimitations, s =>
+            s.Contains("vị trí", StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("xáo trộn", StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("MaCau", StringComparison.OrdinalIgnoreCase));
+
+        var ans = await db.SubmissionAnswers.SingleAsync();
+        Assert.Equal("KT-POS-C01", ans.QuestionCode);
+    }
+
+    [Fact]
+    public async Task Import_ReplaceExistingAtomicRollback_PreservesOriginalDbWhenSecondWorkbookInvalid()
+    {
+        using var scope = new TestDatabaseScope();
+
+        // Step 1: Import valid original dataset
+        using (var origStream = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop", new[] { "MaLop", "MaHS", "STT" }, new object?[][]
+            {
+                new object?[] { "10A1", "HS001", 1 },
+                new object?[] { "10A1", "HS002", 2 },
+                new object?[] { "10A1", "HS003", 3 }
+            })
+            .AddSheet("DanhSachBai", new[] { "MaDe", "TenDe", "Lop", "Mon", "ThangDiem", "NgayThi" }, new object?[][]
+            {
+                new object?[] { "KT-ORIG", "Đề ban đầu", "10A1", "Tin học 10", 10, "2026-09-15" }
+            })
+            .AddSheet("KetQua", new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "TrangThai" }, new object?[][]
+            {
+                new object?[] { "ORIG-1", "KT-ORIG", "10A1", "HS001", 8.0, "VALID" },
+                new object?[] { "ORIG-2", "KT-ORIG", "10A1", "HS002", 7.5, "VALID" },
+                new object?[] { "ORIG-3", "KT-ORIG", "10A1", "HS003", 9.0, "VALID" }
+            })
+            .ToMemoryStream())
+        {
+            using var db1 = scope.CreateContext();
+            var res1 = await scope.CreateImportService(db1).ImportWorkbookAsync(origStream, "orig.xlsx", replaceExisting: true);
+            Assert.True(res1.Success, string.Join(" | ", res1.Errors));
+        }
+
+        // Step 2a: replaceExisting: true with invalid score (15/10)
+        using (var invalidScoreStream = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop", new[] { "MaLop", "MaHS" }, new object?[][] { new object?[] { "10A2", "HS999" } })
+            .AddSheet("DanhSachBai", new[] { "MaDe", "TenDe", "Lop", "Mon", "ThangDiem", "NgayThi" }, new object?[][]
+            {
+                new object?[] { "KT-NEW-BAD", "Đề mới bị lỗi", "10A2", "Tin học 10", 10, "2026-10-15" }
+            })
+            .AddSheet("KetQua", new[] { "MaLuotLam", "MaDe", "MaLop", "MaHS", "Diem", "ThangDiem", "TrangThai" }, new object?[][]
+            {
+                new object?[] { "NEW-BAD-1", "KT-NEW-BAD", "10A2", "HS999", 15.0, 10, "VALID" }
+            })
+            .ToMemoryStream())
+        {
+            using var db2 = scope.CreateContext();
+            var res2 = await scope.CreateImportService(db2).ImportWorkbookAsync(invalidScoreStream, "replace_bad.xlsx", replaceExisting: true);
+            Assert.False(res2.Success);
+            Assert.NotEmpty(res2.Errors);
+        }
+
+        // Step 2b: replaceExisting: true with missing required sheet (KetQua)
+        using (var missingSheetStream = new TestWorkbookBuilder()
+            .AddSheet("DanhSachLop", new[] { "MaLop", "MaHS" }, new object?[][] { new object?[] { "10A2", "HS999" } })
+            .AddSheet("DanhSachBai", new[] { "MaDe", "TenDe", "Lop", "Mon" }, new object?[][] { new object?[] { "KT-X", "Đề X", "10A2", "Tin" } })
+            .ToMemoryStream())
+        {
+            using var db3 = scope.CreateContext();
+            var res3 = await scope.CreateImportService(db3).ImportWorkbookAsync(missingSheetStream, "missing_sheet.xlsx", replaceExisting: true);
+            Assert.False(res3.Success);
+        }
+
+        // Step 3: Verify ALL original DB rows remain completely intact
+        using (var verifyDb = scope.CreateContext())
+        {
+            var exams = await verifyDb.Exams.ToListAsync();
+            var students = await verifyDb.Students.ToListAsync();
+            var submissions = await verifyDb.Submissions.OrderBy(s => s.SubmissionCode).ToListAsync();
+
+            Assert.Single(exams);
+            Assert.Equal("KT-ORIG", exams[0].ExamCode);
+            Assert.Equal(3, students.Count);
+            Assert.Equal(3, submissions.Count);
+            Assert.Equal(new[] { "ORIG-1", "ORIG-2", "ORIG-3" }, submissions.Select(s => s.SubmissionCode).ToArray());
+        }
+    }
+
+    [Fact]
+    public async Task Import_RealSampleWorkbook_1_12_0_SmokeTestAndFourWayPartitionInvariant()
+    {
+        if (!File.Exists(RealSampleWorkbookPath))
+            return;
+
+        using var scope = new TestDatabaseScope();
+
+        using (var db = scope.CreateContext())
+        await using (var fs = File.OpenRead(RealSampleWorkbookPath))
+        {
+            var result = await scope.CreateImportService(db)
+                .ImportWorkbookAsync(fs, Path.GetFileName(RealSampleWorkbookPath), replaceExisting: true);
+
+            Assert.True(result.Success, string.Join(" | ", result.Errors));
+        }
+
+        using (var verifyDb = scope.CreateContext())
+        {
+            Assert.Equal(5, await verifyDb.Exams.CountAsync());
+            Assert.Equal(50, await verifyDb.Students.CountAsync());
+            Assert.Equal(240, await verifyDb.Submissions.CountAsync());
+
+            // Verify pseudonymization applied to all student rows
+            var studentIds = await verifyDb.Students.Select(s => s.StudentPseudoId).ToListAsync();
+            Assert.All(studentIds, id => Assert.StartsWith("HS-", id));
+
+            // Verify 4-way partition invariant on EVERY exam/class pair
+            var analytics = scope.CreateAnalyticsService(verifyDb);
+            var examClasses = await verifyDb.ExamClasses
+                .OrderBy(ec => ec.ExamCode)
+                .ThenBy(ec => ec.ClassCode)
+                .ToListAsync();
+
+            Assert.NotEmpty(examClasses);
+            foreach (var ec in examClasses)
+            {
+                var vm = await analytics.GetScoreDistributionAsync(ec.ExamCode, ec.ClassCode);
+                Assert.True(vm.AssignedCount > 0, $"Expected assigned students for {ec.ExamCode}/{ec.ClassCode}");
+                Assert.Equal(
+                    vm.AssignedCount,
+                    vm.ValidCount + vm.LockedOrInvalidCount + vm.NotSubmittedCount + vm.UnknownCount);
+                Assert.Equal(vm.ValidCount, vm.Distribution.Sum(b => b.StudentCount));
+                Assert.Equal(vm.AssignedCount, vm.StudentRows.Count);
+            }
+        }
+    }
+}

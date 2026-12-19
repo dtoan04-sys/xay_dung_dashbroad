@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using ExamAnalyticsDashboard.Data;
 using ExamAnalyticsDashboard.Models;
 using Microsoft.EntityFrameworkCore;
@@ -103,7 +105,9 @@ public class AnalyticsService
             .ToList();
 
         var unknownSubs = officialSubs
-            .Where(s => s.Status == SubmissionStatuses.Unknown)
+            .Where(s => s.Status == SubmissionStatuses.Unknown
+                        || (s.Status == SubmissionStatuses.Valid && !s.Score10.HasValue)
+                        || s.Status is not (SubmissionStatuses.Valid or SubmissionStatuses.Locked or SubmissionStatuses.Invalid))
             .ToList();
 
         var submittedStudentSet = officialSubs
@@ -118,7 +122,7 @@ public class AnalyticsService
 
         if (vm.UnknownCount > 0)
         {
-            vm.DataLimitations.Add($"Có {vm.UnknownCount} lượt thuộc nhóm 'Chưa xác định' do dữ liệu nguồn thiếu cột trạng thái hoặc không rõ nguyên nhân 0 điểm; các lượt này không đưa vào biểu đồ phổ điểm.");
+            vm.DataLimitations.Add($"Có {vm.UnknownCount} lượt thuộc nhóm 'Chưa xác định' do dữ liệu nguồn thiếu cột trạng thái, thiếu điểm hoặc không rõ nguyên nhân 0 điểm; các lượt này không đưa vào biểu đồ phổ điểm.");
         }
 
         if (validSubs.Count > 0)
@@ -152,28 +156,38 @@ public class AnalyticsService
 
         vm.NonValidSubmissions = lockedOrInvalid
             .Concat(unknownSubs)
+            .Select(s =>
+            {
+                var effectiveStatus = s.Status is SubmissionStatuses.Locked or SubmissionStatuses.Invalid
+                    ? s.Status
+                    : SubmissionStatuses.Unknown;
+                var defaultReason = s.Status == SubmissionStatuses.Valid && !s.Score10.HasValue
+                    ? "Trạng thái hợp lệ nhưng thiếu điểm trong nguồn (cần rà soát)"
+                    : "(Nguồn chưa ghi lý do)";
+
+                return new SubmissionSummaryRow
+                {
+                    SubmissionCode = s.SubmissionCode,
+                    StudentPseudoId = s.StudentPseudoId,
+                    Status = effectiveStatus,
+                    StatusLabel = effectiveStatus switch
+                    {
+                        SubmissionStatuses.Locked => "Bị khóa",
+                        SubmissionStatuses.Invalid => "Không hợp lệ / Hủy",
+                        _ => "Chưa xác định"
+                    },
+                    InvalidReason = string.IsNullOrWhiteSpace(s.InvalidReason)
+                        ? defaultReason
+                        : s.InvalidReason,
+                    Score10 = s.Score10,
+                    SubmittedAt = s.SubmittedAt
+                };
+            })
             .OrderBy(s => s.Status)
             .ThenBy(s => s.StudentPseudoId)
-            .Select(s => new SubmissionSummaryRow
-            {
-                SubmissionCode = s.SubmissionCode,
-                StudentPseudoId = s.StudentPseudoId,
-                Status = s.Status,
-                StatusLabel = s.Status switch
-                {
-                    SubmissionStatuses.Locked => "Bị khóa",
-                    SubmissionStatuses.Invalid => "Không hợp lệ / Hủy",
-                    _ => "Chưa xác định"
-                },
-                InvalidReason = string.IsNullOrWhiteSpace(s.InvalidReason)
-                    ? "(Nguồn chưa ghi lý do)"
-                    : s.InvalidReason,
-                Score10 = s.Score10,
-                SubmittedAt = s.SubmittedAt
-            })
             .ToList();
 
-        // Danh sách học sinh của lớp để giáo viên tra cứu điểm kém / bị khóa / chưa nộp (ẩn danh, đối chiếu bằng STT + Lớp)
+        // Danh sách học sinh của lớp để giáo viên tra cứu điểm kém / bị khóa / chưa nộp (giả danh, đối chiếu bằng STT + Lớp)
         var studentOrderMap = await _db.Students
             .Where(s => s.ClassCode == selectedClass.ClassCode)
             .ToDictionaryAsync(s => s.StudentPseudoId, s => s.StudentOrder, StringComparer.OrdinalIgnoreCase);
@@ -188,14 +202,30 @@ public class AnalyticsService
             studentOrderMap.TryGetValue(pseudoId, out var orderNo);
             if (officialByStudent.TryGetValue(pseudoId, out var sub))
             {
-                var statusLabel = sub.Status switch
+                var effectiveStatus = sub.Status switch
                 {
-                    SubmissionStatuses.Valid when sub.Score10.HasValue && Math.Abs(sub.Score10.Value) < 1e-9 => "Điểm 0 hợp lệ",
+                    SubmissionStatuses.Valid when sub.Score10.HasValue => SubmissionStatuses.Valid,
+                    SubmissionStatuses.Locked => SubmissionStatuses.Locked,
+                    SubmissionStatuses.Invalid => SubmissionStatuses.Invalid,
+                    _ => SubmissionStatuses.Unknown
+                };
+
+                var statusLabel = effectiveStatus switch
+                {
+                    SubmissionStatuses.Valid when Math.Abs(sub.Score10!.Value) < 1e-9 => "Điểm 0 hợp lệ",
                     SubmissionStatuses.Valid => "Hợp lệ",
                     SubmissionStatuses.Locked => "Bị khóa",
                     SubmissionStatuses.Invalid => "Không hợp lệ / Hủy",
                     _ => "Chưa xác định"
                 };
+
+                var note = !string.IsNullOrWhiteSpace(sub.InvalidReason)
+                    ? sub.InvalidReason
+                    : (effectiveStatus == SubmissionStatuses.Valid && sub.Score10!.Value < 5.0
+                        ? "Cần kèm thêm"
+                        : (sub.Status == SubmissionStatuses.Valid && !sub.Score10.HasValue
+                            ? "Trạng thái hợp lệ nhưng thiếu điểm trong nguồn (cần rà soát)"
+                            : null));
 
                 studentRows.Add(new StudentScoreRow
                 {
@@ -203,11 +233,9 @@ public class AnalyticsService
                     ClassCode = selectedClass.ClassCode,
                     StudentPseudoId = pseudoId,
                     Score10 = sub.Score10,
-                    Status = sub.Status,
+                    Status = effectiveStatus,
                     StatusLabel = statusLabel,
-                    Note = !string.IsNullOrWhiteSpace(sub.InvalidReason)
-                        ? sub.InvalidReason
-                        : (sub.Score10.HasValue && sub.Score10.Value < 5.0 && sub.Status == SubmissionStatuses.Valid ? "Cần kèm thêm" : null),
+                    Note = note,
                     CorrectCount = sub.CorrectCount,
                     TotalQuestions = sub.TotalQuestions,
                     SubmittedAt = sub.SubmittedAt
@@ -387,6 +415,13 @@ public class AnalyticsService
                     unavailableReason = reason;
                 }
 
+                var questionContent = rows.Select(x => x.QuestionContent).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s))?.Trim();
+                var questionOptions = rows.Select(x => x.OptionsText).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s))?.Trim();
+                var correctAnswer = rows.Select(x => x.CorrectAnswer).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s))?.Trim();
+                var cognitiveLevel = rows.Select(x => x.CognitiveLevel).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s))?.Trim();
+                var topic = rows.Select(x => x.Topic).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s))?.Trim();
+                var distractorStats = BuildDistractorStats(rows, correctAnswer);
+
                 vm.Questions.Add(new QuestionAnalysisRow
                 {
                     QuestionCode = qg.Key.QuestionCode,
@@ -401,9 +436,26 @@ public class AnalyticsService
                     DifficultyLabel = difficulty >= 0.80 ? "Dễ" : (difficulty >= 0.40 ? "Trung bình" : "Khó"),
                     PearsonR = pearsonR,
                     PearsonN = pairs.Count,
-                    PearsonUnavailableReason = unavailableReason
+                    PearsonUnavailableReason = unavailableReason,
+                    DiscriminationLabel = GetDiscriminationLabel(pearsonR),
+                    QuestionContent = questionContent,
+                    QuestionOptions = questionOptions,
+                    CorrectAnswer = correctAnswer,
+                    CognitiveLevel = cognitiveLevel,
+                    Topic = topic,
+                    DistractorStats = distractorStats
                 });
             }
+        }
+
+        var smallSampleQuestions = vm.Questions.Where(q => q.IsSmallSample).ToList();
+        if (smallSampleQuestions.Count > 0)
+        {
+            int minN = smallSampleQuestions.Min(q => q.PearsonN);
+            int maxN = smallSampleQuestions.Max(q => q.PearsonN);
+            string nRange = minN == maxN ? $"n = {minN}" : $"n = {minN}–{maxN}";
+            vm.DataLimitations.Add(
+                $"Cỡ mẫu nhỏ ({nRange} < 20 trên {smallSampleQuestions.Count}/{vm.Questions.Count} câu hỏi): Hệ số tương quan Pearson r có phương sai (dao động) lớn khi n < 20, kết quả đánh giá độ phân biệt chỉ mang tính tham khảo.");
         }
 
         return vm;
@@ -463,6 +515,31 @@ public class AnalyticsService
             .ThenBy(e => e.ExamCode)
             .ToList();
 
+        var inferredFromType = groupExams.Count > 0 && groupExams.Any(e =>
+            !string.IsNullOrWhiteSpace(e.ExamType)
+            && string.Equals(e.EquivalentGroup?.Trim(), e.ExamType.Trim(), StringComparison.OrdinalIgnoreCase));
+
+        var detectedScopes = groupExams
+            .Select(e => DetectAssessmentScope(e.ExamName))
+            .Where(s => s is not null)
+            .Cast<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var hasMixedScopes = detectedScopes.Count >= 2;
+
+        vm.IsInferredGroup = inferredFromType || hasMixedScopes;
+        if (vm.IsInferredGroup)
+        {
+            var reasonDetail = (inferredFromType, hasMixedScopes) switch
+            {
+                (true, true) => $"Nhóm bài '{vm.SelectedEquivalentGroup}' được tự suy diễn từ cột 'Loại' và đang gộp chung nhiều phạm vi đánh giá khác nhau ({string.Join(", ", detectedScopes)})",
+                (true, false) => $"Nhóm bài '{vm.SelectedEquivalentGroup}' được tự suy diễn từ cột 'Loại' (nguồn chưa có cột 'NhomTuongDuong' riêng)",
+                _ => $"Nhóm bài '{vm.SelectedEquivalentGroup}' đang gộp chung nhiều phạm vi đánh giá khác nhau ({string.Join(", ", detectedScopes)}) theo tên bài (có thể do suy diễn từ cột 'Loại')"
+            };
+            vm.DataLimitations.Add(
+                $"{reasonDetail}. Giáo viên cần xác minh tính tương đương về độ khó và phạm vi kiến thức giữa các bài trước khi kết luận học sinh tụt điểm thực chất.");
+        }
+
         var examMap = groupExams.ToDictionary(e => e.ExamCode, StringComparer.OrdinalIgnoreCase);
         var examCodes = examMap.Keys.ToList();
 
@@ -473,6 +550,12 @@ public class AnalyticsService
             subQuery = subQuery.Where(s => s.ClassCode == vm.SelectedClassCode);
 
         var allSubs = await subQuery.ToListAsync();
+
+        var studentOrderMap = (await _db.Students
+            .Select(s => new { s.StudentPseudoId, s.StudentOrder })
+            .ToListAsync())
+            .GroupBy(s => s.StudentPseudoId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().StudentOrder, StringComparer.OrdinalIgnoreCase);
 
         var studentGroups = allSubs.GroupBy(s => s.StudentPseudoId, StringComparer.OrdinalIgnoreCase);
 
@@ -547,19 +630,22 @@ public class AnalyticsService
             {
                 var last2 = history[^2];
                 var last1 = history[^1];
-                triggerReason = $"Giảm ≥ 1,0 điểm trong 2 bài liên tiếp: bài {last2.ExamCode} giảm {last2.DropAmount:0.00} đ (so với TB {last2.BaselineAverage:0.00}) và bài {last1.ExamCode} giảm {last1.DropAmount:0.00} đ (so với TB {last1.BaselineAverage:0.00}).";
+                triggerReason = $"2 bài gần nhất liên tiếp thấp hơn mức nền ≥ 1,0 điểm: bài {last2.ExamCode} đạt {last2.Score10:0.00} đ (thấp hơn TB nền {last2.BaselineAverage:0.00} đ là {last2.DropAmount:0.00} đ) và bài {last1.ExamCode} đạt {last1.Score10:0.00} đ (thấp hơn TB nền {last1.BaselineAverage:0.00} đ là {last1.DropAmount:0.00} đ).";
             }
             else if (history.Any(h => h.TriggeredAlertHere))
             {
-                triggerReason = "Đã từng bật cảnh báo ở bài trước nhưng bài gần nhất đã phục hồi (không còn giảm ≥ 1,0 điểm).";
+                triggerReason = "Đã từng bật cảnh báo ở bài trước nhưng bài gần nhất đã phục hồi (không còn thấp hơn mức nền ≥ 1,0 điểm).";
             }
             else
             {
-                triggerReason = "Ổn định (chưa có 2 lần giảm liên tiếp ≥ 1,0 điểm).";
+                triggerReason = "Ổn định (chưa có 2 bài liên tiếp thấp hơn mức nền ≥ 1,0 điểm).";
             }
+
+            studentOrderMap.TryGetValue(sg.Key, out var studentOrder);
 
             var row = new StudentDropAlertRow
             {
+                StudentOrder = studentOrder,
                 StudentPseudoId = sg.Key,
                 ClassCode = classOfStudent,
                 Subject = vm.SelectedSubject,
@@ -576,13 +662,204 @@ public class AnalyticsService
             vm.MonitoredStudents.Add(row);
         }
 
+        vm.Alerts = vm.Alerts
+            .OrderBy(x => x.ClassCode, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => x.StudentOrder ?? int.MaxValue)
+            .ThenBy(x => x.StudentPseudoId)
+            .ToList();
+
         vm.MonitoredStudents = vm.MonitoredStudents
             .OrderByDescending(x => x.IsAlertActive)
             .ThenByDescending(x => x.History.Any(h => h.TriggeredAlertHere))
+            .ThenBy(x => x.StudentOrder ?? int.MaxValue)
             .ThenBy(x => x.StudentPseudoId)
             .ToList();
 
         return vm;
+    }
+
+    private static string GetDiscriminationLabel(double? pearsonR)
+    {
+        if (!pearsonR.HasValue)
+            return "Chưa đủ dữ liệu";
+        if (pearsonR.Value < 0)
+            return "Nghịch đảo (r < 0 — cần rà soát)";
+        if (pearsonR.Value < 0.2)
+            return "Phân biệt yếu";
+        if (pearsonR.Value < 0.3)
+            return "Chấp nhận được";
+        return "Phân biệt tốt";
+    }
+
+    private static List<DistractorStatRow> BuildDistractorStats(List<SubmissionAnswerEntity> rows, string? correctAnswer)
+    {
+        if (rows.Count == 0)
+            return new List<DistractorStatRow>();
+
+        // Nếu nguồn cũ không hề có cột lựa chọn và cũng không đánh dấu bỏ trống thì bỏ qua phân tích nhiễu
+        if (!rows.Any(r => r.StudentChoice is not null || r.IsBlank))
+            return new List<DistractorStatRow>();
+
+        int totalGroupRows = rows.Count;
+        var grouped = rows
+            .Select(NormalizeDistractorOption)
+            .GroupBy(opt => opt, StringComparer.OrdinalIgnoreCase)
+            .Select(g =>
+            {
+                var label = g.First();
+                int count = g.Count();
+                return new DistractorStatRow
+                {
+                    OptionLabel = label,
+                    Count = count,
+                    Percentage = count * 100.0 / totalGroupRows,
+                    IsCorrect = IsMatchingCorrectAnswer(label, correctAnswer)
+                };
+            })
+            .OrderByDescending(x => x.Count)
+            .ThenBy(x => x.OptionLabel.Equals("Bỏ trống", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+            .ThenBy(x => x.OptionLabel, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return grouped;
+    }
+
+    private static string NormalizeDistractorOption(SubmissionAnswerEntity row)
+    {
+        var raw = row.StudentChoice?.Trim();
+        if (string.IsNullOrEmpty(raw))
+            return "Bỏ trống";
+
+        var stripped = raw.Trim('(', ')', ' ');
+        if (stripped.Equals("chưa trả lời", StringComparison.OrdinalIgnoreCase)
+            || stripped.Equals("chua tra loi", StringComparison.OrdinalIgnoreCase)
+            || stripped.Equals("bỏ trống", StringComparison.OrdinalIgnoreCase)
+            || stripped.Equals("bo trong", StringComparison.OrdinalIgnoreCase)
+            || stripped.Equals("chưa chọn", StringComparison.OrdinalIgnoreCase)
+            || stripped.Equals("chua chon", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Bỏ trống";
+        }
+
+        return raw;
+    }
+
+    private static bool IsMatchingCorrectAnswer(string optionLabel, string? correctAnswer)
+    {
+        if (string.IsNullOrWhiteSpace(optionLabel)
+            || optionLabel.Equals("Bỏ trống", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(correctAnswer))
+        {
+            return false;
+        }
+
+        var opt = NormalizeWhitespace(optionLabel);
+        var ans = NormalizeWhitespace(correctAnswer);
+
+        if (opt.Equals(ans, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (StartsWithOptionPrefix(ans, opt) || StartsWithOptionPrefix(opt, ans))
+            return true;
+
+        return false;
+    }
+
+    private static bool StartsWithOptionPrefix(string fullText, string candidateLabel)
+    {
+        if (candidateLabel.Length == 0 || candidateLabel.Length > 3 || !candidateLabel.All(char.IsLetterOrDigit))
+            return false;
+
+        if (!fullText.StartsWith(candidateLabel, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (fullText.Length == candidateLabel.Length)
+            return true;
+
+        char next = fullText[candidateLabel.Length];
+        if (next is '.' or ')' or ':' or '-')
+            return true;
+
+        if (next == ' ' && fullText.Length > candidateLabel.Length + 1 && fullText[candidateLabel.Length + 1] is '-' or ':' or '.')
+            return true;
+
+        return false;
+    }
+
+    private static string NormalizeWhitespace(string value)
+    {
+        return string.Join(' ', value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    private static string? DetectAssessmentScope(string? examName)
+    {
+        if (string.IsNullOrWhiteSpace(examName))
+            return null;
+
+        var norm = NormalizeVietnameseSearchText(examName);
+        if (string.IsNullOrEmpty(norm))
+            return null;
+
+        if (norm.Contains("giua hoc ky") || norm.Contains("giua hoc ki")
+            || norm.Contains("giua ky") || norm.Contains("giua ki")
+            || norm.Contains("midterm"))
+            return "Giữa kỳ";
+
+        if (norm.Contains("cuoi hoc ky") || norm.Contains("cuoi hoc ki")
+            || norm.Contains("cuoi ky") || norm.Contains("cuoi ki")
+            || norm.Contains("cuoi nam") || norm.Contains("final"))
+            return "Cuối kỳ";
+
+        if (norm.Contains("thuong xuyen") || norm.Contains("15 phut"))
+            return "Thường xuyên";
+
+        if (norm.Contains("1 tiet") || norm.Contains("mot tiet"))
+            return "1 tiết";
+
+        var tokens = norm.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var tok in tokens)
+        {
+            if (tok is "ktgk" or "gk" or "gk1" or "gk2" or "ghk" or "ghk1" or "ghk2")
+                return "Giữa kỳ";
+            if (tok is "ktck" or "ck" or "ck1" or "ck2" or "chk" or "chk1" or "chk2")
+                return "Cuối kỳ";
+            if (tok is "kttx" or "tx" or "15p" || (tok.StartsWith("tx") && tok.Length > 2 && tok[2..].All(char.IsDigit)))
+                return "Thường xuyên";
+        }
+
+        return null;
+    }
+
+    private static string NormalizeVietnameseSearchText(string input)
+    {
+        var decomposed = input.Trim().Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(decomposed.Length);
+        bool prevSpace = false;
+        foreach (var ch in decomposed)
+        {
+            var cat = CharUnicodeInfo.GetUnicodeCategory(ch);
+            if (cat == UnicodeCategory.NonSpacingMark)
+                continue;
+
+            if (ch is 'đ' or 'Đ')
+            {
+                sb.Append('d');
+                prevSpace = false;
+                continue;
+            }
+
+            if (char.IsLetterOrDigit(ch))
+            {
+                sb.Append(char.ToLowerInvariant(ch));
+                prevSpace = false;
+            }
+            else if (!prevSpace && sb.Length > 0)
+            {
+                sb.Append(' ');
+                prevSpace = true;
+            }
+        }
+        return sb.ToString().Trim();
     }
 
     private static (double? R, string? Reason) ComputePearson(List<(double X, double Y)> pairs)
@@ -606,7 +883,7 @@ public class AnalyticsService
         if (sumY2 <= 1e-12)
             return (null, "Không tính được: tổng điểm các câu còn lại không có biến thiên");
 
-        double r = sumXY / Math.Sqrt(sumX2 * sumY2);
+        double r = Math.Clamp(sumXY / Math.Sqrt(sumX2 * sumY2), -1.0, 1.0);
         return (r, null);
     }
 }
