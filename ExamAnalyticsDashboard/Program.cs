@@ -20,6 +20,14 @@ public class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        var isWebOnlyEarly = args.Contains("--web", StringComparer.OrdinalIgnoreCase);
+        if (!isWebOnlyEarly)
+        {
+            System.Windows.Forms.Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            System.Windows.Forms.Application.EnableVisualStyles();
+            System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
+        }
+
         var contentRoot = Directory.Exists(Path.Combine(AppContext.BaseDirectory, "wwwroot"))
             ? AppContext.BaseDirectory
             : Directory.GetCurrentDirectory();
@@ -222,10 +230,6 @@ public class Program
         bool isDevelopment,
         AppLockService appLockService)
     {
-        System.Windows.Forms.Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-        System.Windows.Forms.Application.EnableVisualStyles();
-        System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
-
         string OnQuickLockNavigate()
         {
             if (!appLockService.GetState().IsEnabled)

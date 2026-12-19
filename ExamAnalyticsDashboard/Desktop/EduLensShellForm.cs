@@ -17,6 +17,7 @@ public sealed class EduLensShellForm : Form
 {
     private const int TitleBarHeight = 36;
     private const int ResizeBorder = 6;
+    private const int WmGetMinMaxInfo = 0x0024;
     private const int WmNcHitTest = 0x0084;
     private const int WmNcLButtonDown = 0x00A1;
     private const int HtCaption = 0x02;
@@ -28,14 +29,60 @@ public sealed class EduLensShellForm : Form
     private const int HtBottom = 15;
     private const int HtBottomLeft = 16;
     private const int HtBottomRight = 17;
+    private const int WsMinimizeBox = 0x00020000;
+    private const int WsMaximizeBox = 0x00010000;
+    private const int CsDblClks = 0x0008;
+    private const uint MonitorDefaultToNearest = 2;
     private const int DwmwaWindowCornerPreference = 33;
+    private const int DwmwcpDoNotRound = 1;
     private const int DwmwcpRound = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MinMaxInfo
+    {
+        public NativePoint ptReserved;
+        public NativePoint ptMaxSize;
+        public NativePoint ptMaxPosition;
+        public NativePoint ptMinTrackSize;
+        public NativePoint ptMaxTrackSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public int cbSize;
+        public NativeRect rcMonitor;
+        public NativeRect rcWork;
+        public uint dwFlags;
+    }
 
     [DllImport("user32.dll")]
     private static extern bool ReleaseCapture();
 
     [DllImport("user32.dll")]
     private static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MonitorInfo lpmi);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -46,6 +93,7 @@ public sealed class EduLensShellForm : Form
     private readonly Action<string> _openExternalBrowser;
     private readonly Func<string> _onQuickLockNavigate;
 
+    private readonly Panel _contentHost;
     private readonly Panel _titleBar;
     private readonly TitleBarButton _maxBtn;
     private readonly WebView2 _webView;
@@ -65,10 +113,15 @@ public sealed class EduLensShellForm : Form
         _openExternalBrowser = openExternalBrowser;
         _onQuickLockNavigate = onQuickLockNavigate;
 
+        var workArea = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 720);
+        int initWidth = Math.Min(1320, Math.Max(860, (int)(workArea.Width * 0.88)));
+        int initHeight = Math.Min(840, Math.Max(580, (int)(workArea.Height * 0.88)));
+
         Text = "EduLens — Phân tích kết quả kiểm tra";
+        AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterScreen;
-        Size = new Size(1360, 860);
-        MinimumSize = new Size(1024, 680);
+        Size = new Size(initWidth, initHeight);
+        MinimumSize = new Size(Math.Min(860, workArea.Width), Math.Min(560, workArea.Height));
         FormBorderStyle = FormBorderStyle.None;
         BackColor = Color.FromArgb(203, 213, 225); // Viền ngoài 1px #CBD5E1
         Padding = new Padding(1);
@@ -89,7 +142,7 @@ public sealed class EduLensShellForm : Form
         };
 
         // 1. Khung nội dung chính bên trong viền 1px
-        var contentHost = new Panel
+        _contentHost = new Panel
         {
             Dock = DockStyle.Fill,
             BackColor = Color.White
@@ -222,20 +275,39 @@ public sealed class EduLensShellForm : Form
             Dock = DockStyle.Fill
         };
 
-        contentHost.Controls.Add(_webView);
-        contentHost.Controls.Add(_titleBar);
-        Controls.Add(contentHost);
+        _contentHost.Controls.Add(_webView);
+        _contentHost.Controls.Add(_titleBar);
+        Controls.Add(_contentHost);
 
-        Resize += (_, _) => UpdateWindowStateVisuals();
+        Resize += (_, _) => SyncLayoutAfterResize();
+        SizeChanged += (_, _) => SyncLayoutAfterResize();
+        DpiChanged += (_, _) => BeginInvoke(SyncLayoutAfterResize);
         Shown += OnFormShownAsync;
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            cp.Style |= WsMinimizeBox | WsMaximizeBox;
+            cp.ClassStyle |= CsDblClks;
+            return cp;
+        }
     }
 
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        ApplyWindowCornerPreference(WindowState == FormWindowState.Maximized);
+    }
+
+    private void ApplyWindowCornerPreference(bool isMaximized)
+    {
+        if (!IsHandleCreated) return;
         try
         {
-            int pref = DwmwcpRound;
+            int pref = isMaximized ? DwmwcpDoNotRound : DwmwcpRound;
             _ = DwmSetWindowAttribute(Handle, DwmwaWindowCornerPreference, ref pref, sizeof(int));
         }
         catch
@@ -246,9 +318,35 @@ public sealed class EduLensShellForm : Form
 
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == WmNcHitTest && WindowState == FormWindowState.Normal)
+        if (m.Msg == WmGetMinMaxInfo)
         {
-            var pt = PointToClient(new Point(m.LParam.ToInt32()));
+            var monitor = MonitorFromWindow(Handle, MonitorDefaultToNearest);
+            if (monitor != IntPtr.Zero)
+            {
+                var monitorInfo = new MonitorInfo { cbSize = Marshal.SizeOf<MonitorInfo>() };
+                if (GetMonitorInfo(monitor, ref monitorInfo))
+                {
+                    var rcWork = monitorInfo.rcWork;
+                    var rcMonitor = monitorInfo.rcMonitor;
+                    var mmi = Marshal.PtrToStructure<MinMaxInfo>(m.LParam);
+                    mmi.ptMaxPosition.X = rcWork.Left - rcMonitor.Left;
+                    mmi.ptMaxPosition.Y = rcWork.Top - rcMonitor.Top;
+                    mmi.ptMaxSize.X = rcWork.Right - rcWork.Left;
+                    mmi.ptMaxSize.Y = rcWork.Bottom - rcWork.Top;
+                    mmi.ptMinTrackSize.X = MinimumSize.Width;
+                    mmi.ptMinTrackSize.Y = MinimumSize.Height;
+                    Marshal.StructureToPtr(mmi, m.LParam, true);
+                    m.Result = IntPtr.Zero;
+                    return;
+                }
+            }
+        }
+        else if (m.Msg == WmNcHitTest && WindowState == FormWindowState.Normal)
+        {
+            long lp = m.LParam.ToInt64();
+            int x = (short)(lp & 0xFFFF);
+            int y = (short)((lp >> 16) & 0xFFFF);
+            var pt = PointToClient(new Point(x, y));
             bool left = pt.X <= ResizeBorder;
             bool right = pt.X >= ClientSize.Width - ResizeBorder;
             bool top = pt.Y <= ResizeBorder;
@@ -288,22 +386,43 @@ public sealed class EduLensShellForm : Form
 
     private void ToggleMaximize()
     {
-        if (WindowState == FormWindowState.Maximized)
+        WindowState = WindowState == FormWindowState.Maximized
+            ? FormWindowState.Normal
+            : FormWindowState.Maximized;
+        SyncLayoutAfterResize();
+        if (IsHandleCreated)
         {
-            WindowState = FormWindowState.Normal;
+            BeginInvoke(SyncLayoutAfterResize);
         }
-        else
-        {
-            MaximizedBounds = Screen.FromHandle(Handle).WorkingArea;
-            WindowState = FormWindowState.Maximized;
-        }
+    }
+
+    private void SyncLayoutAfterResize()
+    {
+        if (IsDisposed || WindowState == FormWindowState.Minimized)
+            return;
+
         UpdateWindowStateVisuals();
+        _contentHost.PerformLayout();
+
+        if (!_webView.IsDisposed)
+        {
+            int targetW = Math.Max(1, _contentHost.ClientSize.Width);
+            int targetH = Math.Max(1, _contentHost.ClientSize.Height - _titleBar.Height);
+            var targetBounds = new Rectangle(0, _titleBar.Height, targetW, targetH);
+            if (_webView.Bounds != targetBounds)
+            {
+                _webView.Bounds = targetBounds;
+            }
+            _webView.PerformLayout();
+        }
+        _titleBar.Invalidate();
     }
 
     private void UpdateWindowStateVisuals()
     {
         bool isMax = WindowState == FormWindowState.Maximized;
         Padding = isMax ? Padding.Empty : new Padding(1);
+        ApplyWindowCornerPreference(isMax);
         _maxBtn.Glyph = isMax ? TitleBarGlyph.Restore : TitleBarGlyph.Maximize;
         _maxBtn.Invalidate();
     }
@@ -340,6 +459,7 @@ public sealed class EduLensShellForm : Form
 
             var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: userDataFolder);
             await _webView.EnsureCoreWebView2Async(environment);
+            SyncLayoutAfterResize();
 
             if (_webView.CoreWebView2 is not null)
             {
